@@ -46,3 +46,12 @@ test("due messaggi con lo stesso oggetto ma non risposte restano separati", () =
 test("prefissi ripetuti e in altre lingue", () => {
   assert.equal(baseSubject("Re: R: AW: Fwd: Ordine 12"), "ordine 12");
 });
+
+test("ricerca locale: tutte le parole, in oggetto, mittente o anteprima", async () => {
+  const { matchLocal } = await import("../src/lib/threads.ts");
+  const a = { ...env(1, "Preventivo server"), from: { name: "Giulia Bianchi", email: "g@rossi.it" }, preview: "sconto 12%" };
+  const b = { ...env(2, "Ferie"), from: { name: "Elena", email: "e@keynet.it" } };
+  assert.deepEqual(matchLocal([a, b], "giulia sconto").map((m) => m.uid), [1]);
+  assert.deepEqual(matchLocal([a, b], "KEYNET").map((m) => m.uid), [2]);
+  assert.deepEqual(matchLocal([a, b], "  "), []);
+});

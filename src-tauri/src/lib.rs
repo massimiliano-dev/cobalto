@@ -1,6 +1,7 @@
 mod ai;
 mod calendar;
 mod contacts;
+mod graph_search;
 mod error;
 mod imap;
 mod oauth;
@@ -22,6 +23,8 @@ struct App {
     jobs: ai::Jobs,
     /// Accesso OAuth in attesa del browser: chiudere il canale lo annulla
     oauth_pending: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    /// Numero dell'ultima ricerca chiesta: quelle superate non interrogano il server
+    search_gen: std::sync::atomic::AtomicU64,
 }
 
 /// Esegue un'operazione IMAP sulla corsia indicata; se fallisce invalida la
@@ -239,8 +242,28 @@ async fn messages_list(app: State<'_, App>, account_id: String, folder: String, 
 
 #[tauri::command]
 async fn messages_search(app: State<'_, App>, account_id: String, folder: String, query: String) -> Result<Vec<imap::Envelope>> {
+    use std::sync::atomic::Ordering;
     let acc = app.store.account(&account_id)?;
-    with_imap!(app, acc, "sync", |s| imap::search(s, &acc, &folder, &query).await)
+    let gen = app.search_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    // Corsia dedicata: la ricerca non aspetta sincronizzazione, controlli della posta e conversazioni.
+    // Se intanto è arrivata una ricerca più recente, questa esce senza toccare il server.
+    // Microsoft 365: ricerca indicizzata con Graph invece della scansione lenta del testo via IMAP
+    if acc.auth == "oauth-microsoft" {
+        if let Ok(hits) = graph_search::search(&acc, &folder, &query).await {
+            return with_imap!(app, acc, "search", |s| {
+                if app.search_gen.load(Ordering::SeqCst) != gen {
+                    return Ok(vec![]);
+                }
+                imap::by_message_ids(s, &folder, &hits).await
+            });
+        }
+    }
+    with_imap!(app, acc, "search", |s| {
+        if app.search_gen.load(Ordering::SeqCst) != gen {
+            return Ok(vec![]);
+        }
+        imap::search(s, &acc, &folder, &query).await
+    })
 }
 
 /// Tiene allineata la cache su disco, così al riavvio non ricompaiono stati vecchi.
@@ -580,6 +603,7 @@ pub fn run() {
                 pool: imap::Pool::default(),
                 jobs: ai::Jobs::default(),
                 oauth_pending: Default::default(),
+                search_gen: Default::default(),
             });
             // La finestra si crea qui (create: false nella config) per poter intercettare i link:
             // l'iframe delle email non ha script, quindi un clic su un link chiede una nuova finestra

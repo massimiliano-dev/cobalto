@@ -53,6 +53,7 @@
       mail.clearSearch();
       return;
     }
+    mail.searchLocal(query);
     searchTimer = setTimeout(() => mail.search(query), 380);
   }
 
@@ -127,7 +128,9 @@
       {/each}
     {:else if !mail.visible.length}
       <div class="empty">
-        {#if mail.searchResults}
+        {#if mail.searchResults && mail.searching}
+          <p class="empty-title">Cerco in tutta la cartella…</p>
+        {:else if mail.searchResults}
           <p class="empty-title">Nessun risultato</p>
           <p>Prova con meno parole, oppure cerca un nome o un indirizzo.</p>
         {:else if mail.currentFolder?.role === "inbox"}

@@ -80,3 +80,15 @@ export function buildThreads(messages: Envelope[]): Thread[] {
     })
     .sort((a, b) => b.latest.date - a.latest.date || b.latest.uid - a.latest.uid);
 }
+
+/** Ricerca istantanea tra i messaggi già caricati: tutte le parole devono comparire. */
+export function matchLocal(messages: Envelope[], query: string): Envelope[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  return messages.filter((m) => {
+    const hay = [m.subject, m.from.name, m.from.email, ...m.to.map((t) => `${t.name} ${t.email}`), m.preview]
+      .join(" ")
+      .toLowerCase();
+    return words.every((w) => hay.includes(w));
+  });
+}

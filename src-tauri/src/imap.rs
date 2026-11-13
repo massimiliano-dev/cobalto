@@ -318,7 +318,7 @@ fn guess_role(name: &str) -> &'static str {
 }
 
 /// Decodifica i nomi cartella in UTF-7 modificato (RFC 3501 §5.1.3).
-fn decode_mutf7(s: &str) -> String {
+pub(crate) fn decode_mutf7(s: &str) -> String {
     let mut out = String::new();
     let mut rest = s;
     while let Some(i) = rest.find('&') {
@@ -486,7 +486,7 @@ pub async fn search(s: &mut ImapSession, acc: &Account, folder: &str, query: &st
     };
     let mut uids: Vec<u32> = s.uid_search(criteria).await?.into_iter().collect();
     uids.sort_unstable_by(|a, b| b.cmp(a));
-    uids.truncate(80);
+    uids.truncate(50);
     if uids.is_empty() {
         return Ok(vec![]);
     }
@@ -677,6 +677,79 @@ pub async fn inbox_check(s: &mut ImapSession, after_uid: Option<u32>) -> Result<
     Ok(InboxCheck { unseen, last_uid, new })
 }
 
+/// UID in forma compatta ("1:40,52"): con migliaia di UID il comando resta corto.
+fn uid_ranges(uids: &[u32]) -> String {
+    let mut sorted = uids.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < sorted.len() {
+        let start = sorted[i];
+        while i + 1 < sorted.len() && sorted[i + 1] == sorted[i] + 1 {
+            i += 1;
+        }
+        out.push(if sorted[i] == start { start.to_string() } else { format!("{start}:{}", sorted[i]) });
+        i += 1;
+    }
+    out.join(",")
+}
+
+/// Messaggi della cartella con questi Message-ID (trovati da Graph). Si cerca solo per data,
+/// veloce anche su Exchange, e i Message-ID si confrontano qui invece che sul server.
+pub async fn by_message_ids(s: &mut ImapSession, folder: &str, hits: &[crate::graph_search::Hit]) -> Result<Vec<Envelope>> {
+    if hits.is_empty() {
+        return Ok(vec![]);
+    }
+    // Finestre di 3 giorni attorno a ogni data (fusi orari diversi tra Graph e IMAP), unite se si toccano
+    let mut days: Vec<chrono::NaiveDate> = hits.iter().map(|h| h.day).collect();
+    days.sort_unstable();
+    days.dedup();
+    let mut windows: Vec<(chrono::NaiveDate, chrono::NaiveDate)> = Vec::new();
+    for d in days {
+        let from = d.checked_sub_days(chrono::Days::new(1)).unwrap_or(d);
+        let to = d.checked_add_days(chrono::Days::new(2)).unwrap_or(d);
+        match windows.last_mut() {
+            Some(w) if from <= w.1 => w.1 = w.1.max(to),
+            _ => windows.push((from, to)),
+        }
+    }
+    let imap_date = |d: chrono::NaiveDate| d.format("%-d-%b-%Y").to_string();
+    let criteria = windows
+        .iter()
+        .map(|(a, b)| format!("(SINCE {} BEFORE {})", imap_date(*a), imap_date(*b)))
+        .reduce(|x, y| format!("OR {x} {y}"))
+        .unwrap_or_default();
+    s.examine(folder).await?;
+    let mut uids: Vec<u32> = s.uid_search(criteria).await?.into_iter().collect();
+    uids.sort_unstable_by(|a, b| b.cmp(a));
+    // shortcut: oltre 5000 messaggi nei giorni dei risultati i più vecchi non si riconoscono; alzare se capita
+    uids.truncate(5000);
+    if uids.is_empty() {
+        return Ok(vec![]);
+    }
+    let wanted: std::collections::HashSet<&str> = hits.iter().map(|h| h.message_id.as_str()).collect();
+    let heads: Vec<Fetch> = s
+        .uid_fetch(uid_ranges(&uids), "(UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])")
+        .await?
+        .try_collect()
+        .await?;
+    let found: Vec<u32> = heads
+        .iter()
+        .filter_map(|f| {
+            let msg = MessageParser::default().parse(f.header()?)?;
+            wanted.contains(msg.message_id()?).then_some(f.uid?)
+        })
+        .collect();
+    if found.is_empty() {
+        return Ok(vec![]);
+    }
+    let fetches: Vec<Fetch> = s.uid_fetch(uid_ranges(&found), LIST_ITEMS).await?.try_collect().await?;
+    let mut messages: Vec<Envelope> = fetches.iter().filter_map(envelope_from).collect();
+    messages.sort_by_key(|m| std::cmp::Reverse(m.date));
+    Ok(messages)
+}
+
 fn uid_set(uids: &[u32]) -> String {
     uids.iter().map(u32::to_string).collect::<Vec<_>>().join(",")
 }
@@ -750,6 +823,12 @@ mod tests {
         assert!(login_hint(&acc, raw).contains("password per le app"));
         acc.imap_host = "mail.esempio.it".into();
         assert_eq!(login_hint(&acc, r#"no response: code: None, info: Some("Login failed")"#), "Accesso rifiutato: Login failed");
+    }
+
+    #[test]
+    fn uid_ranges_are_compact() {
+        assert_eq!(super::uid_ranges(&[9, 3, 4, 5, 7, 8, 12]), "3:5,7:9,12");
+        assert_eq!(super::uid_ranges(&[1]), "1");
     }
 
     #[test]

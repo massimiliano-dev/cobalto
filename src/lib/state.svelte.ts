@@ -18,7 +18,7 @@ import { sanitizeSignature, signatureHtml, signatureText } from "./signature";
 import { providerLabel } from "./ai";
 import { learn, parseAddress } from "./contacts";
 import { cal } from "./calendar.svelte";
-import { buildThreads, type Thread } from "./threads";
+import { buildThreads, matchLocal, type Thread } from "./threads";
 
 export interface Toast {
   id: number;
@@ -437,26 +437,41 @@ class MailState {
 
   // ---------- Ricerca ----------
 
-  async search(q: string) {
+  private searchToken = 0;
+
+  /** Risultati istantanei dai messaggi già caricati, a ogni tasto. */
+  searchLocal(q: string) {
     this.query = q;
-    if (!q.trim() || !this.accountId) {
-      this.clearSearch();
-      return;
-    }
+    if (!q.trim()) return this.clearSearch();
+    this.searchResults = matchLocal(this.messages, q);
+  }
+
+  /** Ricerca in tutta la cartella sul server; i risultati si uniscono a quelli locali. */
+  async search(q: string) {
+    this.searchLocal(q);
+    if (!q.trim() || !this.accountId) return;
+    const token = ++this.searchToken;
+    const accountId = this.accountId;
+    const folder = this.folder;
     this.searching = true;
     try {
-      const results = await api.search(this.accountId, this.folder, q.trim());
-      if (this.query === q && this.accountId) this.searchResults = this.overlay(this.accountId, this.folder, results);
+      const remote = await api.search(accountId, folder, q.trim());
+      if (token !== this.searchToken) return;
+      const found = new Set(remote.map((m) => m.uid));
+      const local = matchLocal(this.messages, q).filter((m) => !found.has(m.uid));
+      this.searchResults = this.overlay(accountId, folder, [...remote, ...local].sort((a, b) => b.date - a.date));
     } catch (e) {
-      this.toast(errorText(e), "error");
+      if (token === this.searchToken) this.toast(errorText(e), "error");
     } finally {
-      this.searching = false;
+      if (token === this.searchToken) this.searching = false;
     }
   }
 
   clearSearch() {
+    this.searchToken++;
     this.query = "";
     this.searchResults = null;
+    this.searching = false;
   }
 
   // ---------- Lettura ----------
