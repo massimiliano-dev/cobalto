@@ -16,7 +16,8 @@ Requisiti: Rust ≥ 1.88 e Node ≥ 20. Su Linux servono anche i [prerequisiti T
 
 - **Posta IMAP/SMTP**: Gmail, iCloud, Aruba, Libero, Yahoo e qualsiasi server con IMAP. I provider vengono riconosciuti dall'indirizzo email.
 - **Si apre subito**: la prima pagina di ogni cartella viene salvata in cache e mostrata prima della sincronizzazione.
-- **Due connessioni per account**: aprire una mail non aspetta mai la sincronizzazione della lista.
+- **Messaggi già scaricati**: dopo ogni aggiornamento della lista i messaggi completi (fino a 5 MB, gli ultimi 500 per cartella) si scaricano in anticipo, così aprirli non aspetta il server.
+- **Connessioni separate per account**: lista, lettura, ricerca, download e conteggio dei non letti non si aspettano a vicenda (su Microsoft 365 contare i non letti richiede secondi).
 - **Annulla**: archivia ed elimina sono immediati; per 4,5 secondi puoi annullare.
 - **Privacy**: immagini remote bloccate di default (pixel traccianti), con la possibilità di sbloccarle una volta o sempre per quel mittente. HTML ripulito con DOMPurify dentro un iframe senza script.
 - **Firma ricca**: grassetto, link, immagini (ridimensionate in automatico), incolla da Outlook o Gmail. All'invio le immagini diventano allegati inline `cid:`, così si vedono anche in Gmail e Outlook.

@@ -1,8 +1,9 @@
 //! Accesso IMAP: un piccolo pool di connessioni persistenti per account.
 //!
-//! Ogni account ha due "corsie": `sync` (liste, cartelle, ricerca) e `ui`
-//! (apertura messaggi, flag, spostamenti), così leggere una mail non aspetta mai
-//! la sincronizzazione della lista.
+//! Ogni account ha più "corsie", ognuna con la sua connessione, così niente aspetta il resto:
+//! `sync` (liste e conversazioni), `ui` (apertura messaggi, flag, spostamenti), `search`,
+//! `prefetch` (messaggi completi scaricati in anticipo) e `counts` (non letti: su Exchange
+//! contarli richiede secondi).
 
 use crate::error::{AppError, Result};
 use crate::store::Account;

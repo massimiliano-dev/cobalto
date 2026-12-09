@@ -228,8 +228,7 @@ async fn account_remove(app: State<'_, App>, id: String) -> Result<()> {
 #[tauri::command]
 async fn folders_list(app: State<'_, App>, account_id: String) -> Result<Vec<imap::Folder>> {
     let acc = app.store.account(&account_id)?;
-    // Corsia sua: i conteggi di tutte le cartelle non fanno aspettare la lista della Posta in arrivo
-    with_imap!(app, acc, "folders", |s| imap::folders(s).await)
+    with_imap!(app, acc, "counts", |s| imap::folders(s).await)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -371,7 +370,10 @@ async fn message_get(handle: AppHandle, app: State<'_, App>, account_id: String,
 #[tauri::command]
 async fn folder_unseen(app: State<'_, App>, account_id: String, folder: String) -> Result<u32> {
     let acc = app.store.account(&account_id)?;
-    with_imap!(app, acc, "ui", |s| imap::unseen_count(s, &folder).await)
+    // Prima si aspetta che letture e spostamenti già chiesti siano salvati (la corsia "ui" è in ordine),
+    // poi si conta altrove: il conteggio è lento su Exchange e non deve bloccare le azioni successive
+    drop(app.pool.lane(&acc.id, "ui").await);
+    with_imap!(app, acc, "counts", |s| imap::unseen_count(s, &folder).await)
 }
 
 #[tauri::command]
@@ -475,7 +477,7 @@ async fn mail_send(app: State<'_, App>, account_id: String, mut draft: smtp::Dra
 #[tauri::command]
 async fn inbox_check(handle: AppHandle, app: State<'_, App>, account_id: String, after_uid: Option<u32>) -> Result<imap::InboxCheck> {
     let acc = app.store.account(&account_id)?;
-    let res = with_imap!(app, acc, "sync", |s| imap::inbox_check(s, after_uid).await)?;
+    let res = with_imap!(app, acc, "counts", |s| imap::inbox_check(s, after_uid).await)?;
     // La posta appena arrivata è già pronta quando apri la notifica
     let wanted: Vec<u32> = res.new.iter().filter(|m| m.size <= PREFETCH_MAX_SIZE).map(|m| m.uid).collect();
     if !wanted.is_empty() {
