@@ -32,6 +32,7 @@
   let allowRemote = $derived(allowOnce || (m ? trusted().includes(m.from.email.toLowerCase()) : false));
   let files = $derived(m?.attachments.filter((a) => !a.inline) ?? []);
   let moveTargets = $derived(mail.currentFolders.filter((f) => f.path !== mail.folder && f.role !== "all"));
+  let junk = $derived(mail.folderByRole("junk"));
 
   $effect(() => {
     // Nuovo messaggio: si riparte con le immagini bloccate
@@ -72,16 +73,26 @@
   <div class="toolbar" data-tauri-drag-region>
     {#if m}
       <div class="group">
-        <button class="icon-btn" title="Rispondi (R)" onclick={() => mail.startCompose("reply", m)}><Icon name="reply" /></button>
-        <button class="icon-btn" title="Rispondi a tutti (A)" onclick={() => mail.startCompose("replyAll", m)}><Icon name="replyAll" /></button>
-        <button class="icon-btn" title="Inoltra (F)" onclick={() => mail.startCompose("forward", m)}><Icon name="forward" /></button>
+        <button class="icon-btn" title="Chiudi" aria-label="Chiudi" onclick={() => mail.clearSelection()}><Icon name="x" /></button>
+        <button class="icon-btn" title="Precedente (K)" aria-label="Precedente" onclick={() => mail.move(-1)}><Icon name="left" /></button>
+        <button class="icon-btn" title="Successivo (J)" aria-label="Successivo" onclick={() => mail.move(1)}><Icon name="chevron" /></button>
       </div>
-      <span class="sep"></span>
+      <span class="fill" data-tauri-drag-region></span>
       <div class="group">
-        <button class="icon-btn" title="Archivia (E)" onclick={() => mail.archive()}><Icon name="archive" /></button>
-        <button class="icon-btn" title="Elimina (#)" onclick={() => mail.trash()}><Icon name="trash" /></button>
+        <button class="icon-btn" title="Rispondi (R)" aria-label="Rispondi" onclick={() => mail.startCompose("reply", m)}><Icon name="reply" /></button>
+        <button class="icon-btn" title="Rispondi a tutti (A)" aria-label="Rispondi a tutti" onclick={() => mail.startCompose("replyAll", m)}><Icon name="replyAll" /></button>
+        <button class="icon-btn" title="Inoltra (F)" aria-label="Inoltra" onclick={() => mail.startCompose("forward", m)}><Icon name="forward" /></button>
+        <button class="icon-btn" title="Archivia (E)" aria-label="Archivia" onclick={() => mail.archive()}><Icon name="archive" /></button>
+        <button class="icon-btn" class:on={m.flagged} title="Contrassegna (S)" aria-label="Contrassegna" onclick={() => mail.toggleFlag()}>
+          {#key m.flagged}<span class="star"><Icon name="star" fill={m.flagged} /></span>{/key}
+        </button>
+        <button class="icon-btn unread-btn" title="Segna come da leggere (U)" aria-label="Segna come da leggere" onclick={() => mail.toggleSeen()}><Icon name="mail" /></button>
+        {#if junk && junk.path !== mail.folder}
+          <button class="icon-btn" title="Indesiderata" aria-label="Sposta in Indesiderata" onclick={() => mail.moveTo(junk.path)}><Icon name="junk" /></button>
+        {/if}
+        <button class="icon-btn" title="Elimina (#)" aria-label="Elimina" onclick={() => mail.trash()}><Icon name="trash" /></button>
         <div class="pop-anchor">
-          <button class="icon-btn" title="Sposta in…" onclick={() => (showMove = !showMove)}><Icon name="folder" /></button>
+          <button class="icon-btn move-btn" title="Sposta in…" aria-label="Sposta in" onclick={() => (showMove = !showMove)}><Icon name="folder" /></button>
           {#if showMove}
             <div class="popover" role="menu" out:fadeOut>
               {#each moveTargets as f (f.path)}
@@ -98,13 +109,6 @@
           {/if}
         </div>
       </div>
-      <span class="sep"></span>
-      <div class="group">
-        <button class="icon-btn" class:on={m.flagged} title="Contrassegna (S)" onclick={() => mail.toggleFlag()}>
-          {#key m.flagged}<span class="star"><Icon name="star" fill={m.flagged} /></span>{/key}
-        </button>
-        <button class="icon-btn" title="Segna come da leggere (U)" onclick={() => mail.toggleSeen()}><Icon name="mail" /></button>
-      </div>
     {/if}
   </div>
 
@@ -119,6 +123,7 @@
               <ThreadStack current={m} />
             {/if}
 
+            <div class="card">
             <div class="sender">
               <span class="avatar" style:--h={senderHue(m.from.email)}>{initials(m.from)}</span>
               <div class="sender-text">
@@ -197,6 +202,7 @@
               <button class="btn btn-line" onclick={() => mail.startCompose("reply", m)}><Icon name="reply" size={15} /> Rispondi</button>
               <button class="btn btn-quiet" onclick={() => mail.startCompose("forward", m)}><Icon name="forward" size={15} /> Inoltra</button>
             </div>
+            </div>
           </div>
 
           <AiMargin message={m} />
@@ -263,18 +269,17 @@
     align-items: center;
     gap: 6px;
     height: 52px;
-    padding: 8px 18px 0;
+    padding: 8px 14px 0;
     flex: none;
+    border-bottom: 1px solid var(--rule-soft);
+  }
+  .fill {
+    flex: 1;
+    align-self: stretch;
   }
   .group {
     display: flex;
     gap: 2px;
-  }
-  .sep {
-    width: 1px;
-    height: 18px;
-    margin: 0 6px;
-    background: var(--rule);
   }
   .pop-anchor {
     position: relative;
@@ -283,7 +288,7 @@
     position: absolute;
     z-index: 20;
     top: 38px;
-    left: 0;
+    right: 0;
     min-width: 220px;
     max-height: 360px;
     overflow-y: auto;
@@ -315,37 +320,29 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 28px;
-    max-width: 1080px;
-    margin-inline: auto;
-    padding: 18px clamp(20px, 4cqi, 48px) 64px;
+    /* Tutta la larghezza del pannello, allineato a sinistra */
+    padding: 18px 20px 64px;
   }
   /* Il foglio si compone in sequenza: oggetto scritto a inchiostro, poi mittente, allegati e testo */
-  .sheet .subject {
-    animation: ink-write 560ms var(--ease-ink) both;
-  }
-  .sheet .sender,
-  .sheet .files,
-  .sheet .banner,
-  .sheet .body,
-  .sheet .reply-bar,
+  .sheet .subject,
+  .sheet .card,
   .sheet > :global(.margin) {
-    animation: settle var(--dur-slow) var(--ease-ink) both;
+    animation: settle var(--dur) var(--ease-ink) both;
   }
-  .sheet .sender {
-    animation-delay: 90ms;
-  }
-  .sheet .files,
-  .sheet .banner {
-    animation-delay: 140ms;
-  }
-  .sheet .body {
-    animation-delay: 170ms;
-  }
-  .sheet .reply-bar {
-    animation-delay: 240ms;
+  .sheet .card {
+    animation-delay: 60ms;
   }
   .sheet > :global(.margin) {
-    animation-delay: 220ms;
+    animation-delay: 120ms;
+  }
+  .icon-btn.on {
+    color: var(--f-starred);
+  }
+  .icon-btn.unread-btn {
+    color: var(--cobalt);
+  }
+  .icon-btn.move-btn {
+    color: var(--f-folder);
   }
   .icon-btn.on .star {
     animation: stamp 0.32s var(--ease-ink);
@@ -379,23 +376,33 @@
     min-width: 0;
   }
   .subject {
-    margin: 0 0 18px;
-    font-family: var(--font-serif);
-    font-weight: 400;
-    font-size: var(--t-display);
-    line-height: 1.12;
-    letter-spacing: -0.012em;
+    margin: 0 0 14px;
+    font-weight: 650;
+    font-size: 1.4rem;
+    line-height: 1.25;
+    letter-spacing: -0.01em;
     color: var(--ink);
     text-wrap: balance;
     user-select: text;
     -webkit-user-select: text;
   }
 
+  /* Il messaggio in una scheda con la sua intestazione, come in Flectar */
+  .card {
+    border-radius: var(--r-lg);
+    background: var(--paper);
+    box-shadow: inset 0 0 0 1px var(--rule);
+    overflow: hidden;
+  }
+  .card > :not(.sender) {
+    margin-inline: 18px;
+  }
   .sender {
     display: flex;
     align-items: flex-start;
     gap: 12px;
-    padding-bottom: 16px;
+    padding: 14px 18px;
+    background: #fafaf8;
     border-bottom: 1px solid var(--rule-soft);
   }
   .avatar {
@@ -502,7 +509,7 @@
   }
   .file:hover {
     background: var(--cobalt-mist);
-    box-shadow: inset 0 0 0 1px oklch(0.82 0.08 260);
+    box-shadow: inset 0 0 0 1px rgb(181 211 248);
   }
   .file-ico {
     display: grid;
@@ -588,14 +595,13 @@
   .reply-bar {
     display: flex;
     gap: 8px;
-    margin-top: 32px;
-    padding-top: 18px;
+    margin-top: 28px;
+    padding: 14px 0 16px;
     border-top: 1px solid var(--rule-soft);
   }
 
   .loading {
     display: block;
-    max-width: 720px;
     padding-top: 30px;
   }
 
@@ -621,10 +627,9 @@
     margin-bottom: 6px;
   }
   .idle-title {
-    font-family: var(--font-serif);
-    font-style: italic;
-    font-size: clamp(2rem, 1.4rem + 1.6vw, 2.8rem);
-    line-height: 1.05;
+    font-weight: 650;
+    font-size: 1.4rem;
+    line-height: 1.2;
     letter-spacing: -0.01em;
     color: var(--ink);
     text-wrap: balance;

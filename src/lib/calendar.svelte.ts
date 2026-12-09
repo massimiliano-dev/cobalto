@@ -38,8 +38,8 @@ export function span(e: CalEvent): [number, number] {
   return [e.start, Math.max(e.end, e.start + 15 * 60_000)];
 }
 
-/** Tonalità di blu per account: restiamo sempre nel blu, cambiando sfumatura. */
-const HUES = [262, 232, 250, 218, 244, 226];
+/** Un colore ben distinto per account: blu, verde, viola, arancio, azzurro, rosso. */
+const HUES = [255, 155, 300, 60, 220, 25];
 export function accountHue(index: number) {
   return HUES[index % HUES.length];
 }

@@ -44,12 +44,13 @@
     margin: 0 2px 10px;
     padding: 10px 10px 10px 12px;
     border-radius: var(--r-md);
-    background: oklch(1 0 0 / 0.1);
-    box-shadow: inset 0 0 0 1px oklch(1 0 0 / 0.12);
+    background: var(--paper);
+    box-shadow: inset 0 0 0 1px var(--rule);
     animation: settle var(--dur-slow) var(--ease-ink);
   }
   .next.live {
-    background: var(--paper);
+    background: var(--cobalt-mist);
+    box-shadow: inset 0 0 0 1px rgb(181 211 248);
   }
   .next-main {
     display: grid;
@@ -60,13 +61,13 @@
   .when {
     font-size: var(--t-xs);
     font-weight: 650;
-    color: var(--on-deep-2);
+    color: var(--ink-3);
     font-variant-numeric: tabular-nums;
   }
   .what {
     font-size: var(--t-sm);
     font-weight: 600;
-    color: var(--on-deep);
+    color: var(--ink);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -84,8 +85,8 @@
     gap: 6px;
     height: 32px;
     border-radius: var(--r-sm);
-    background: var(--paper);
-    color: var(--cobalt-deep);
+    background: var(--cobalt-wash);
+    color: var(--cobalt);
     font-size: var(--t-sm);
     font-weight: 650;
     transition: transform var(--dur-fast) var(--ease-ink);
@@ -94,7 +95,7 @@
     background: var(--cobalt);
     color: var(--on-deep);
   }
-  .join:hover {
-    transform: translateY(-1px);
+  .join:active {
+    transform: scale(0.96);
   }
 </style>

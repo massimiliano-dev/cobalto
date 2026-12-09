@@ -330,9 +330,8 @@
   h1 {
     margin: 0;
     min-width: 7ch;
-    font-family: var(--font-serif);
-    font-weight: 400;
-    font-size: 1.95rem;
+    font-weight: 650;
+    font-size: var(--t-display);
     line-height: 1.1;
     letter-spacing: -0.01em;
   }
@@ -374,7 +373,7 @@
   .seg button.on {
     background: var(--paper);
     color: var(--cobalt);
-    box-shadow: 0 1px 2px oklch(0.4 0.12 262 / 0.18), inset 0 0 0 1px var(--rule);
+    box-shadow: 0 1px 2px oklch(0.22 0 0 / 0.18), inset 0 0 0 1px var(--rule);
   }
   .warn {
     margin: 10px 0 0;
@@ -421,7 +420,7 @@
     text-transform: capitalize;
   }
   .num {
-    font-family: var(--font-serif);
+    font-weight: 650;
     font-size: 1.35rem;
     line-height: 1;
     color: var(--ink-2);
@@ -506,10 +505,10 @@
     border-left: 1px solid var(--rule-soft);
   }
   .col.weekend {
-    background: oklch(0.977 0.011 255 / 0.6);
+    background: rgb(238 245 255 / 0.6);
   }
   .col.today {
-    background: oklch(0.965 0.022 258 / 0.55);
+    background: rgb(238 245 255 / 0.55);
   }
 
   .event {
@@ -612,9 +611,8 @@
   }
   .a-day h2 {
     margin: 0 0 8px;
-    font-family: var(--font-serif);
-    font-weight: 400;
-    font-size: 1.45rem;
+    font-weight: 650;
+    font-size: var(--t-xl);
     color: var(--ink-2);
   }
   .a-day.today h2 {
@@ -683,10 +681,9 @@
     color: var(--ink-3);
   }
   .a-empty.big {
+    font-weight: 650;
     margin-top: 12vh;
-    font-family: var(--font-serif);
-    font-style: italic;
-    font-size: 1.8rem;
+    font-size: var(--t-display);
     color: var(--ink-2);
   }
 
@@ -726,9 +723,8 @@
   }
   .d-title {
     margin: 6px 0 12px;
-    font-family: var(--font-serif);
-    font-weight: 400;
-    font-size: 1.6rem;
+    font-weight: 650;
+    font-size: var(--t-xl);
     line-height: 1.12;
     text-wrap: balance;
     user-select: text;

@@ -334,7 +334,7 @@
     position: absolute;
     inset: 0;
     z-index: 60;
-    background: oklch(0.25 0.1 265 / 0.22);
+    background: oklch(0.22 0 0 / 0.22);
     animation: fade 0.2s;
   }
   @keyframes fade {
@@ -373,9 +373,8 @@
   }
   h2 {
     margin: 0;
-    font-family: var(--font-serif);
-    font-weight: 400;
-    font-size: 2rem;
+    font-weight: 650;
+    font-size: var(--t-display);
   }
   section {
     display: grid;
@@ -414,9 +413,8 @@
     box-shadow: inset 0 0 0 2px var(--cobalt);
   }
   .seg strong {
-    font-family: var(--font-serif);
-    font-weight: 400;
-    font-size: 1.35rem;
+    font-weight: 650;
+    font-size: var(--t-xl);
     line-height: 1;
     color: var(--ink);
   }
@@ -444,7 +442,7 @@
   }
   .local-status.ok .led {
     background: var(--cobalt);
-    box-shadow: 0 0 0 3px oklch(0.5 0.215 263 / 0.18);
+    box-shadow: 0 0 0 3px rgb(9 105 218 / 0.18);
   }
   .local .help {
     margin: 0;
@@ -464,7 +462,7 @@
   }
   .rec.active {
     background: var(--cobalt-mist);
-    box-shadow: inset 0 0 0 1px oklch(0.82 0.08 260);
+    box-shadow: inset 0 0 0 1px rgb(181 211 248);
   }
   .rec-text {
     flex: 1;

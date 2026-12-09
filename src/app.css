@@ -1,42 +1,54 @@
-/* Cobalto — carta bianca, inchiostro cobalto. */
+/* Cobalto — colori di Flectar Mail, misurati dal suo screenshot: superfici bianche, grigi caldi, blu #0969da.
+   I nomi dei token restano quelli storici (cobalt = colore d'accento). */
 
 :root {
-  /* Carta: bianchi leggermente azzurrati, mai bianco puro */
-  --paper: oklch(0.993 0.004 255);
-  --paper-2: oklch(0.977 0.011 255);
-  --paper-3: oklch(0.955 0.02 257);
-  --rule: oklch(0.91 0.025 258);
-  --rule-soft: oklch(0.945 0.016 258);
+  /* Superfici */
+  --paper: #ffffff;
+  --paper-2: #f5f5f5;
+  --paper-3: #e8e8e8;
+  --rule: #e4e4e2;
+  --rule-soft: #eeeeec;
 
-  /* Inchiostro */
-  --ink: oklch(0.25 0.07 264);
-  --ink-2: oklch(0.42 0.06 262);
-  --ink-3: oklch(0.58 0.045 260);
+  /* Testo: grigi caldi */
+  --ink: #1f201f;
+  --ink-2: #4b4c49;
+  --ink-3: #72736f;
 
-  /* Cobalto */
-  --cobalt: oklch(0.5 0.215 263);
-  --cobalt-hi: oklch(0.56 0.2 260);
-  --cobalt-deep: oklch(0.33 0.16 265);
-  --cobalt-night: oklch(0.27 0.13 266);
-  --cobalt-wash: oklch(0.94 0.035 260);
-  --cobalt-mist: oklch(0.965 0.022 258);
+  /* Accento */
+  --cobalt: #0969da;
+  --cobalt-hi: #0b5cc0;
+  --cobalt-deep: #0550ae;
+  --cobalt-night: #033d8b;
+  --cobalt-wash: #dcecff;
+  --cobalt-mist: #eef5ff;
 
-  /* Testo sulla sidebar blu: sfumature del blu stesso, non grigi */
-  --on-deep: oklch(0.98 0.012 255);
-  --on-deep-2: oklch(0.84 0.06 258);
-  --on-deep-3: oklch(0.68 0.09 260);
+  /* Testo su fondo blu */
+  --on-deep: #ffffff;
+  --on-deep-2: #dcecff;
+  --on-deep-3: #b5d3f8;
+
+  /* Icone delle cartelle, come in Flectar */
+  --f-inbox: #2f9cf4;
+  --f-starred: #f5b301;
+  --f-sent: #00a8f3;
+  --f-archive: #8b5cf6;
+  --f-junk: #f59e0b;
+  --f-trash: #ff5b4d;
+  --f-drafts: #d946ef;
+  --f-folder: #22a06b;
 
   --danger: oklch(0.55 0.19 25);
 
-  --font-sans: "Instrument Sans Variable", "Instrument Sans", -apple-system, "Segoe UI Variable Text", "Segoe UI", "Noto Sans", sans-serif;
-  --font-serif: "Instrument Serif", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+  /* Il carattere di Flectar */
+  --font-sans: "Google Sans Flex Variable", -apple-system, "Segoe UI Variable Text", "Segoe UI", "Noto Sans", sans-serif;
 
-  --t-xs: 0.72rem;
-  --t-sm: 0.8125rem;
-  --t-md: 0.875rem;
-  --t-lg: 1rem;
-  --t-xl: 1.25rem;
-  --t-display: clamp(1.7rem, 1.2rem + 1.2vw, 2.35rem);
+  /* Scala di Flectar (base 15px): 12, 13, 14, 16, 18, 24px */
+  --t-xs: 0.8rem;
+  --t-sm: 0.8667rem;
+  --t-md: 0.9333rem;
+  --t-lg: 1.0667rem;
+  --t-xl: 1.2rem;
+  --t-display: 1.6rem;
 
   --r-sm: 6px;
   --r-md: 10px;
@@ -49,7 +61,7 @@
   --dur: 220ms;
   --dur-slow: 420ms;
 
-  --shadow-sheet: 0 1px 0 oklch(0.9 0.03 258), 0 24px 60px -18px oklch(0.3 0.12 264 / 0.35), 0 8px 20px -10px oklch(0.3 0.12 264 / 0.2);
+  --shadow-sheet: 0 0 0 1px var(--rule), 0 24px 60px -18px oklch(0.22 0 0 / 0.22), 0 8px 20px -10px oklch(0.22 0 0 / 0.12);
 
   color-scheme: light;
   font-family: var(--font-sans);
@@ -57,7 +69,6 @@
   color: var(--ink);
   background: var(--paper);
   -webkit-font-smoothing: antialiased;
-  font-feature-settings: "ss01", "cv11";
   text-rendering: optimizeLegibility;
 }
 
@@ -111,7 +122,7 @@ textarea,
 }
 
 ::selection {
-  background: oklch(0.85 0.08 258);
+  background: var(--on-deep-3);
 }
 
 ::-webkit-scrollbar {
@@ -119,13 +130,13 @@ textarea,
   height: 10px;
 }
 ::-webkit-scrollbar-thumb {
-  background: oklch(0.86 0.03 258);
+  background: #d9d9d6;
   border: 3px solid transparent;
   background-clip: content-box;
   border-radius: 10px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background-color: oklch(0.78 0.05 258);
+  background-color: #b9b9b5;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
@@ -152,13 +163,13 @@ textarea,
 .btn-primary {
   background: var(--cobalt);
   color: var(--on-deep);
-  box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.16), 0 1px 2px oklch(0.3 0.15 264 / 0.3);
+  box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.16), 0 1px 2px oklch(0.22 0 0 / 0.2);
 }
 .btn-primary:hover {
   background: var(--cobalt-hi);
 }
 .btn-primary:disabled {
-  background: oklch(0.75 0.08 260);
+  background: #8fb8ea;
 }
 .btn-quiet {
   color: var(--ink-2);
@@ -173,7 +184,7 @@ textarea,
   background: var(--paper);
 }
 .btn-line:hover {
-  box-shadow: inset 0 0 0 1px oklch(0.8 0.07 260);
+  box-shadow: inset 0 0 0 1px var(--on-deep-3);
   background: var(--cobalt-mist);
 }
 
@@ -217,7 +228,7 @@ textarea,
 }
 .input:focus {
   border-color: var(--cobalt);
-  box-shadow: 0 0 0 3px oklch(0.5 0.215 263 / 0.14);
+  box-shadow: 0 0 0 3px rgb(9 105 218 / 0.14);
 }
 
 kbd {

@@ -1,6 +1,4 @@
-import "@fontsource-variable/instrument-sans/wght.css";
-import "@fontsource/instrument-serif/latin-400.css";
-import "@fontsource/instrument-serif/latin-400-italic.css";
+import "@fontsource-variable/google-sans-flex/wght.css";
 import "./app.css";
 import { mount } from "svelte";
 import App from "./App.svelte";

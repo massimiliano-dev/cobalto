@@ -139,7 +139,7 @@
     position: absolute;
     inset: 0;
     z-index: 80;
-    background: oklch(0.25 0.1 265 / 0.25);
+    background: oklch(0.22 0 0 / 0.25);
   }
   .palette {
     position: absolute;

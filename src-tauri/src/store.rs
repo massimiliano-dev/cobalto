@@ -159,6 +159,58 @@ impl Store {
             let _ = std::fs::write(path, bytes);
         }
     }
+
+    // ---------- Messaggi completi scaricati in anticipo ----------
+
+    /// Una cartella per ogni cartella IMAP; il nome in esadecimale non confonde "A B" con "A_B".
+    fn bodies_dir(&self, account_id: &str, folder: &str) -> PathBuf {
+        let hex: String = folder.bytes().map(|b| format!("{b:02x}")).collect();
+        self.cache_dir.join(account_id).join("bodies").join(hex)
+    }
+
+    pub fn read_body(&self, account_id: &str, folder: &str, uid: u32) -> Option<Vec<u8>> {
+        std::fs::read(self.bodies_dir(account_id, folder).join(format!("{uid}.eml"))).ok()
+    }
+
+    pub fn has_body(&self, account_id: &str, folder: &str, uid: u32) -> bool {
+        self.bodies_dir(account_id, folder).join(format!("{uid}.eml")).exists()
+    }
+
+    /// Scrittura atomica: un'interruzione a metà non lascia mai un messaggio troncato.
+    pub fn write_body(&self, account_id: &str, folder: &str, uid: u32, raw: &[u8]) {
+        let dir = self.bodies_dir(account_id, folder);
+        let tmp = dir.join(format!("{uid}.tmp"));
+        if std::fs::write(&tmp, raw).is_ok() {
+            let _ = std::fs::rename(tmp, dir.join(format!("{uid}.eml")));
+        }
+    }
+
+    /// Svuota le copie se l'UIDVALIDITY è cambiato (gli UID ora indicano altri messaggi).
+    pub fn check_bodies(&self, account_id: &str, folder: &str, validity: u32) {
+        let dir = self.bodies_dir(account_id, folder);
+        let mark = dir.join("uidvalidity");
+        if std::fs::read_to_string(&mark).ok().as_deref() != Some(&validity.to_string()) {
+            let _ = std::fs::remove_dir_all(&dir);
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = std::fs::write(mark, validity.to_string());
+        }
+    }
+
+    /// Tiene solo le `keep` copie più recenti (UID più alti) della cartella.
+    pub fn prune_bodies(&self, account_id: &str, folder: &str, keep: usize) {
+        let dir = self.bodies_dir(account_id, folder);
+        let Ok(entries) = std::fs::read_dir(&dir) else { return };
+        let mut uids: Vec<u32> = entries
+            .filter_map(|e| e.ok()?.file_name().to_str()?.strip_suffix(".eml")?.parse().ok())
+            .collect();
+        if uids.len() <= keep {
+            return;
+        }
+        uids.sort_unstable_by(|a, b| b.cmp(a));
+        for uid in &uids[keep..] {
+            let _ = std::fs::remove_file(dir.join(format!("{uid}.eml")));
+        }
+    }
 }
 
 pub fn set_secret(key: &str, value: &str) -> Result<()> {
@@ -177,4 +229,28 @@ pub fn has_secret(key: &str) -> bool {
 pub fn delete_secret(key: &str) -> Result<()> {
     keyring::Entry::new(KEYRING_SERVICE, key)?.delete_credential()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Store;
+
+    #[test]
+    fn bodies_follow_uidvalidity_and_prune() {
+        let root = std::env::temp_dir().join(format!("cobalto-test-{}", uuid::Uuid::new_v4()));
+        let store = Store::new(root.join("cfg"), root.join("cache"));
+        store.check_bodies("a", "INBOX", 7);
+        for uid in 1..=5 {
+            store.write_body("a", "INBOX", uid, format!("msg {uid}").as_bytes());
+        }
+        assert_eq!(store.read_body("a", "INBOX", 3).as_deref(), Some(&b"msg 3"[..]));
+        store.prune_bodies("a", "INBOX", 2);
+        assert!(store.has_body("a", "INBOX", 5) && store.has_body("a", "INBOX", 4) && !store.has_body("a", "INBOX", 3));
+        // Stessa UIDVALIDITY: le copie restano; diversa: si svuota tutto
+        store.check_bodies("a", "INBOX", 7);
+        assert!(store.has_body("a", "INBOX", 5));
+        store.check_bodies("a", "INBOX", 8);
+        assert!(!store.has_body("a", "INBOX", 5));
+        let _ = std::fs::remove_dir_all(root);
+    }
 }

@@ -174,7 +174,7 @@
   }
   .sig-editor:focus-within {
     border-color: var(--cobalt);
-    box-shadow: 0 0 0 3px oklch(0.5 0.215 263 / 0.14);
+    box-shadow: 0 0 0 3px rgb(9 105 218 / 0.14);
   }
   .tools {
     display: flex;
@@ -251,6 +251,6 @@
     cursor: pointer;
   }
   .area :global(img:hover) {
-    outline: 2px solid oklch(0.5 0.215 263 / 0.35);
+    outline: 2px solid rgb(9 105 218 / 0.35);
   }
 </style>

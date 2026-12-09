@@ -132,12 +132,11 @@
     color: var(--ink-2);
   }
   .mark {
+    font-weight: 650;
     display: flex;
     align-items: center;
     gap: 6px;
-    font-family: var(--font-serif);
-    font-style: italic;
-    font-size: 1.05rem;
+    font-size: var(--t-md);
     color: var(--cobalt);
   }
   .hint {
@@ -165,7 +164,7 @@
   }
   .primary-action:hover {
     background: var(--cobalt-wash);
-    box-shadow: inset 0 0 0 1px oklch(0.85 0.07 260);
+    box-shadow: inset 0 0 0 1px rgb(181 211 248);
   }
 
   /* La nota: inchiostro blu su carta, con un filo a sinistra come appunto a margine */
@@ -181,13 +180,12 @@
     top: 4px;
     bottom: 4px;
     width: 1px;
-    background: linear-gradient(var(--cobalt), oklch(0.5 0.215 263 / 0.15));
+    background: linear-gradient(var(--cobalt), rgb(9 105 218 / 0.15));
   }
   .q {
+    font-weight: 650;
     margin: 0 0 8px;
-    font-family: var(--font-serif);
-    font-style: italic;
-    font-size: 1rem;
+    font-size: var(--t-md);
     color: var(--ink);
   }
   .md {
@@ -310,7 +308,7 @@
   }
   .chip:hover {
     background: var(--cobalt-mist);
-    box-shadow: inset 0 0 0 1px oklch(0.82 0.08 260);
+    box-shadow: inset 0 0 0 1px rgb(181 211 248);
     transform: translateY(-1px);
   }
   .chip.ghost {
@@ -327,7 +325,7 @@
     box-shadow: inset 0 0 0 1px var(--rule);
   }
   .ask:focus-within {
-    box-shadow: inset 0 0 0 1px var(--cobalt), 0 0 0 3px oklch(0.5 0.215 263 / 0.12);
+    box-shadow: inset 0 0 0 1px var(--cobalt), 0 0 0 3px rgb(9 105 218 / 0.12);
   }
   .ask input {
     flex: 1;

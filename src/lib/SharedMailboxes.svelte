@@ -181,7 +181,7 @@
     height: 16px;
     border-radius: 50%;
     background: var(--paper);
-    box-shadow: 0 1px 3px oklch(0.3 0.1 264 / 0.3);
+    box-shadow: 0 1px 3px oklch(0.22 0 0 / 0.3);
     transition: transform var(--dur) var(--ease-ink);
   }
   .switch.on {

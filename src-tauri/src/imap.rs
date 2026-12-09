@@ -21,7 +21,9 @@ use tokio::time::timeout;
 
 type ImapSession = async_imap::Session<TlsStream<TcpStream>>;
 
-const LIST_ITEMS: &str = "(UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER] BODY.PEEK[TEXT]<0.4096>)";
+// Solo le intestazioni che servono alla lista: su Microsoft 365 l'intestazione intera
+// (Received, ARC, X-MS-…) supera spesso i 10 KB per messaggio
+const LIST_ITEMS: &str = "(UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES MIME-VERSION CONTENT-TYPE CONTENT-TRANSFER-ENCODING)] BODY.PEEK[TEXT]<0.4096>)";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -148,6 +150,13 @@ pub async fn credential(acc: &Account) -> Result<Credential> {
 }
 
 pub async fn connect(acc: &Account, cred: &Credential) -> Result<ImapSession> {
+    let t0 = Instant::now(); // TEMP-TIMING
+    let r = connect_inner(acc, cred).await;
+    crate::timing(format!("connessione {}ms {}", t0.elapsed().as_millis(), if r.is_ok() { "ok" } else { "errore" }));
+    r
+}
+
+async fn connect_inner(acc: &Account, cred: &Credential) -> Result<ImapSession> {
     let fut = async {
         let tcp = TcpStream::connect((acc.imap_host.as_str(), acc.imap_port)).await?;
         let tls = async_native_tls::connect(acc.imap_host.as_str(), tcp).await?;
@@ -497,14 +506,14 @@ pub async fn search(s: &mut ImapSession, acc: &Account, folder: &str, query: &st
     Ok(messages)
 }
 
-struct Raw {
-    bytes: Vec<u8>,
+pub struct Raw {
+    pub bytes: Vec<u8>,
     seen: bool,
     flagged: bool,
 }
 
 /// Scarica il messaggio senza toccarne i flag (BODY.PEEK).
-async fn fetch_raw(s: &mut ImapSession, folder: &str, uid: u32) -> Result<Raw> {
+pub async fn fetch_raw(s: &mut ImapSession, folder: &str, uid: u32) -> Result<Raw> {
     s.select(folder).await?;
     let fetches: Vec<Fetch> = s
         .uid_fetch(uid.to_string(), "(UID FLAGS BODY.PEEK[])")
@@ -532,8 +541,16 @@ pub async fn message(s: &mut ImapSession, folder: &str, uid: u32) -> Result<Full
             .try_collect()
             .await?;
     }
+    let mut msg = parse_full(&raw, uid)?;
+    msg.flagged = flagged;
+    Ok(msg)
+}
+
+/// Messaggio completo da byte già scaricati (dal server o dalla copia su disco).
+/// `flagged` resta falso: lo sa la lista, non il messaggio.
+pub fn parse_full(raw: &[u8], uid: u32) -> Result<FullMessage> {
     let msg = MessageParser::default()
-        .parse(&raw)
+        .parse(raw)
         .ok_or_else(|| AppError::msg("Impossibile leggere il messaggio"))?;
 
     let has_real_html = msg.html_bodies().any(|p| matches!(p.body, PartType::Html(_)));
@@ -588,7 +605,7 @@ pub async fn message(s: &mut ImapSession, folder: &str, uid: u32) -> Result<Full
         cc: addr_list(msg.cc()),
         reply_to: addr_list(msg.reply_to()),
         date: msg.date().map(|d| d.to_timestamp()).unwrap_or(0),
-        flagged,
+        flagged: false,
         html,
         text,
         attachments,
@@ -602,10 +619,9 @@ pub async fn message(s: &mut ImapSession, folder: &str, uid: u32) -> Result<Full
     })
 }
 
-pub async fn attachment(s: &mut ImapSession, folder: &str, uid: u32, index: usize) -> Result<(String, Vec<u8>)> {
-    let raw = fetch_raw(s, folder, uid).await?.bytes;
+pub fn attachment(raw: &[u8], index: usize) -> Result<(String, Vec<u8>)> {
     let msg = MessageParser::default()
-        .parse(&raw)
+        .parse(raw)
         .ok_or_else(|| AppError::msg("Impossibile leggere il messaggio"))?;
     let part = msg
         .attachments()
@@ -619,10 +635,9 @@ pub async fn attachment(s: &mut ImapSession, folder: &str, uid: u32, index: usiz
 }
 
 /// Tutti gli allegati veri (non le immagini incorporate) per l'inoltro.
-pub async fn all_attachments(s: &mut ImapSession, folder: &str, uid: u32) -> Result<Vec<crate::smtp::OutgoingAttachment>> {
-    let raw = fetch_raw(s, folder, uid).await?.bytes;
+pub fn all_attachments(raw: &[u8]) -> Result<Vec<crate::smtp::OutgoingAttachment>> {
     let msg = MessageParser::default()
-        .parse(&raw)
+        .parse(raw)
         .ok_or_else(|| AppError::msg("Impossibile leggere il messaggio da inoltrare"))?;
     Ok(msg
         .attachments()
@@ -639,6 +654,23 @@ pub async fn all_attachments(s: &mut ImapSession, folder: &str, uid: u32) -> Res
         .collect())
 }
 
+/// UIDVALIDITY della cartella: se cambia, gli UID salvati non indicano più gli stessi messaggi.
+pub async fn uid_validity(s: &mut ImapSession, folder: &str) -> Result<u32> {
+    Ok(s.examine(folder).await?.uid_validity.unwrap_or(0))
+}
+
+/// Messaggi completi in un solo comando sulla cartella appena aperta con `uid_validity`:
+/// ognuno va a `save` appena arriva, così in memoria ce n'è uno alla volta.
+pub async fn bodies(s: &mut ImapSession, uids: &[u32], mut save: impl FnMut(u32, &[u8])) -> Result<()> {
+    let mut stream = s.uid_fetch(uid_set(uids), "(UID BODY.PEEK[])").await?;
+    while let Some(f) = stream.try_next().await? {
+        if let (Some(uid), Some(raw)) = (f.uid, f.body()) {
+            save(uid, raw);
+        }
+    }
+    Ok(())
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InboxCheck {
@@ -648,20 +680,26 @@ pub struct InboxCheck {
     pub new: Vec<Envelope>,
 }
 
-/// Non letti contati con una ricerca: STATUS sulla cartella già selezionata può
-/// restituire un valore vecchio (Exchange lo fa), SEARCH UNSEEN no.
+/// STATUS fresco: sulla cartella selezionata Exchange restituisce valori vecchi, quindi prima si
+/// chiude la selezione. SEARCH UNSEEN sarebbe esatto ma su Exchange impiega 4–7 secondi.
+async fn fresh_status(s: &mut ImapSession, folder: &str, items: &str) -> Result<async_imap::types::Mailbox> {
+    // Se non c'è niente di selezionato il server risponde BAD: va bene così
+    let _ = s.run_command_and_check_ok("UNSELECT").await;
+    Ok(s.status(folder, items).await?)
+}
+
 pub async fn unseen_count(s: &mut ImapSession, folder: &str) -> Result<u32> {
-    s.examine(folder).await?;
-    Ok(s.uid_search("UNSEEN").await?.len() as u32)
+    Ok(fresh_status(s, folder, "(UNSEEN)").await?.unseen.unwrap_or(0))
 }
 
 /// Controllo leggero della posta in arrivo: non letti e, solo se serve, i nuovi messaggi.
 pub async fn inbox_check(s: &mut ImapSession, after_uid: Option<u32>) -> Result<InboxCheck> {
-    let mb = s.examine("INBOX").await?;
+    let mb = fresh_status(s, "INBOX", "(UIDNEXT UNSEEN)").await?;
     let last_uid = mb.uid_next.unwrap_or(1).saturating_sub(1);
-    let unseen = s.uid_search("UNSEEN").await?.len() as u32;
+    let unseen = mb.unseen.unwrap_or(0);
     let mut new = Vec::new();
     if let Some(after) = after_uid.filter(|a| *a < last_uid) {
+        s.examine("INBOX").await?;
         let fetches: Vec<Fetch> = s
             .uid_fetch(format!("{}:*", after + 1), LIST_ITEMS)
             .await?

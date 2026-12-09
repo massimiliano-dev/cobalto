@@ -16,6 +16,12 @@ use store::{Account, Settings, Store};
 use tauri::{AppHandle, Manager, State};
 
 const PAGE_SIZE: u32 = 50;
+/// Messaggi scaricati per comando durante il prefetch
+const PREFETCH_CHUNK: usize = 20;
+/// Oltre questa dimensione (di solito allegati pesanti) si scarica solo all'apertura
+const PREFETCH_MAX_SIZE: u32 = 5 * 1024 * 1024;
+/// Copie complete tenute su disco per ogni cartella
+const PREFETCH_KEEP: usize = 500;
 
 struct App {
     store: Store,
@@ -29,14 +35,27 @@ struct App {
 
 /// Esegue un'operazione IMAP sulla corsia indicata; se fallisce invalida la
 /// connessione e ritenta una volta su una connessione nuova.
+// TEMP-TIMING: misura attesa della corsia ed esecuzione, da togliere dopo la diagnosi
+pub(crate) fn timing(line: String) {
+    use std::io::Write;
+    let path = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join("Library/Caches/it.keynet.cobalto/timing.log");
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(f, "{} {line}", chrono::Local::now().format("%H:%M:%S%.3f"));
+    }
+}
+
 macro_rules! with_imap {
     ($app:expr, $acc:expr, $lane:expr, |$s:ident| $body:expr) => {{
+        let t0 = std::time::Instant::now();
         let mut conn = $app.pool.lane(&$acc.id, $lane).await;
+        let waited = t0.elapsed().as_millis();
         let first: Result<_> = async {
             let $s = conn.session(&$acc).await?;
             $body
         }
         .await;
+        let label: String = stringify!($body).chars().take(60).collect();
+        crate::timing(format!("{:<9} attesa {:>5}ms  esecuzione {:>5}ms  {}", $lane, waited, t0.elapsed().as_millis() - waited, label));
         match first {
             Ok(v) => Ok(v),
             Err(AppError::Imap(_)) | Err(AppError::Io(_)) => {
@@ -209,7 +228,8 @@ async fn account_remove(app: State<'_, App>, id: String) -> Result<()> {
 #[tauri::command]
 async fn folders_list(app: State<'_, App>, account_id: String) -> Result<Vec<imap::Folder>> {
     let acc = app.store.account(&account_id)?;
-    with_imap!(app, acc, "sync", |s| imap::folders(s).await)
+    // Corsia sua: i conteggi di tutte le cartelle non fanno aspettare la lista della Posta in arrivo
+    with_imap!(app, acc, "folders", |s| imap::folders(s).await)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -226,9 +246,19 @@ fn messages_cached(app: State<'_, App>, account_id: String, folder: String) -> O
 }
 
 #[tauri::command]
-async fn messages_list(app: State<'_, App>, account_id: String, folder: String, page: u32) -> Result<MessagePage> {
+async fn messages_list(handle: AppHandle, app: State<'_, App>, account_id: String, folder: String, page: u32) -> Result<MessagePage> {
     let acc = app.store.account(&account_id)?;
     let p = with_imap!(app, acc, "sync", |s| imap::list(s, &folder, page, PAGE_SIZE).await)?;
+    // Pagine oltre le copie tenute su disco: verrebbero scaricate e subito potate
+    if ((page + 1) * PAGE_SIZE) as usize <= PREFETCH_KEEP {
+        let wanted = p
+            .messages
+            .iter()
+            .filter(|m| m.size <= PREFETCH_MAX_SIZE)
+            .map(|m| m.uid)
+            .collect();
+        tauri::async_runtime::spawn(prefetch(handle, acc, folder.clone(), wanted));
+    }
     let result = MessagePage {
         has_more: (page + 1) * PAGE_SIZE < p.total,
         total: p.total,
@@ -266,6 +296,34 @@ async fn messages_search(app: State<'_, App>, account_id: String, folder: String
     })
 }
 
+/// Scarica in anticipo i messaggi completi della lista, su una connessione tutta sua e i più
+/// recenti per primi: aprirli poi non aspetta il server.
+async fn prefetch(handle: AppHandle, acc: Account, folder: String, mut uids: Vec<u32>) {
+    let app = handle.state::<App>();
+    uids.sort_unstable_by(|a, b| b.cmp(a));
+    let done: Result<()> = async { with_imap!(app, acc, "prefetch", |s| {
+        let validity = imap::uid_validity(s, &folder).await?;
+        app.store.check_bodies(&acc.id, &folder, validity);
+        let todo: Vec<u32> = uids.iter().copied().filter(|u| !app.store.has_body(&acc.id, &folder, *u)).collect();
+        for chunk in todo.chunks(PREFETCH_CHUNK) {
+            imap::bodies(s, chunk, |uid, raw| app.store.write_body(&acc.id, &folder, uid, raw)).await?;
+        }
+        Ok(())
+    }) }
+    .await;
+    if done.is_ok() {
+        app.store.prune_bodies(&acc.id, &folder, PREFETCH_KEEP);
+    }
+}
+
+/// Il messaggio grezzo: dalla copia su disco se c'è, altrimenti dal server.
+async fn raw_message(app: &App, acc: &Account, folder: &str, uid: u32) -> Result<Vec<u8>> {
+    if let Some(raw) = app.store.read_body(&acc.id, folder, uid) {
+        return Ok(raw);
+    }
+    with_imap!(app, acc, "ui", |s| imap::fetch_raw(s, folder, uid).await.map(|r| r.bytes))
+}
+
 /// Tiene allineata la cache su disco, così al riavvio non ricompaiono stati vecchi.
 fn patch_cache(app: &App, account_id: &str, folder: &str, uids: &[u32], f: impl Fn(&mut imap::Envelope)) {
     if let Some(mut page) = app.store.read_cache::<MessagePage>(account_id, folder) {
@@ -282,9 +340,28 @@ async fn thread_related(app: State<'_, App>, account_id: String, folder: String,
 }
 
 #[tauri::command]
-async fn message_get(app: State<'_, App>, account_id: String, folder: String, uid: u32) -> Result<imap::FullMessage> {
+async fn message_get(handle: AppHandle, app: State<'_, App>, account_id: String, folder: String, uid: u32) -> Result<imap::FullMessage> {
     let acc = app.store.account(&account_id)?;
-    let msg = with_imap!(app, acc, "ui", |s| imap::message(s, &folder, uid).await)?;
+    let msg = match app.store.read_body(&account_id, &folder, uid) {
+        Some(raw) => {
+            let mut msg = imap::parse_full(&raw, uid)?;
+            let known = app
+                .store
+                .read_cache::<MessagePage>(&account_id, &folder)
+                .and_then(|p| p.messages.into_iter().find(|m| m.uid == uid));
+            msg.flagged = known.as_ref().is_some_and(|m| m.flagged);
+            // Letto sul server in sottofondo: la lettura non aspetta la rete
+            if !known.is_some_and(|m| m.seen) {
+                let folder = folder.clone();
+                tauri::async_runtime::spawn(async move {
+                    let app = handle.state::<App>();
+                    let _: Result<()> = async { with_imap!(app, acc, "ui", |s| imap::set_flag(s, &folder, &[uid], "seen", true).await) }.await;
+                });
+            }
+            msg
+        }
+        None => with_imap!(app, acc, "ui", |s| imap::message(s, &folder, uid).await)?,
+    };
     patch_cache(&app, &account_id, &folder, &[uid], |m| m.seen = true);
     Ok(msg)
 }
@@ -336,7 +413,7 @@ async fn message_delete_forever(app: State<'_, App>, account_id: String, folder:
 #[tauri::command]
 async fn attachment_save(handle: AppHandle, app: State<'_, App>, account_id: String, folder: String, uid: u32, index: usize) -> Result<String> {
     let acc = app.store.account(&account_id)?;
-    let (name, bytes) = with_imap!(app, acc, "ui", |s| imap::attachment(s, &folder, uid, index).await)?;
+    let (name, bytes) = imap::attachment(&raw_message(&app, &acc, &folder, uid).await?, index)?;
     let dir = handle
         .path()
         .download_dir()
@@ -367,7 +444,7 @@ async fn mail_send(app: State<'_, App>, account_id: String, mut draft: smtp::Dra
             Some(id) if id != acc.id => app.store.account(id)?,
             _ => acc.clone(),
         };
-        let originals = with_imap!(app, src, "ui", |s| imap::all_attachments(s, &fwd.folder, fwd.uid).await)?;
+        let originals = imap::all_attachments(&raw_message(&app, &src, &fwd.folder, fwd.uid).await?)?;
         draft.attachments.extend(originals);
     }
     // Account Microsoft: invio via Graph, che funziona anche con l'SMTP autenticato spento.
@@ -396,9 +473,15 @@ async fn mail_send(app: State<'_, App>, account_id: String, mut draft: smtp::Dra
 }
 
 #[tauri::command]
-async fn inbox_check(app: State<'_, App>, account_id: String, after_uid: Option<u32>) -> Result<imap::InboxCheck> {
+async fn inbox_check(handle: AppHandle, app: State<'_, App>, account_id: String, after_uid: Option<u32>) -> Result<imap::InboxCheck> {
     let acc = app.store.account(&account_id)?;
-    with_imap!(app, acc, "sync", |s| imap::inbox_check(s, after_uid).await)
+    let res = with_imap!(app, acc, "sync", |s| imap::inbox_check(s, after_uid).await)?;
+    // La posta appena arrivata è già pronta quando apri la notifica
+    let wanted: Vec<u32> = res.new.iter().filter(|m| m.size <= PREFETCH_MAX_SIZE).map(|m| m.uid).collect();
+    if !wanted.is_empty() {
+        tauri::async_runtime::spawn(prefetch(handle, acc, "INBOX".into(), wanted));
+    }
+    Ok(res)
 }
 
 /// Sposta su OneDrive gli allegati più grandi finché il messaggio rientra nel limite di Graph,

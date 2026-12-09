@@ -46,7 +46,7 @@
     background: var(--cobalt-night);
     color: var(--on-deep);
     font-size: var(--t-sm);
-    box-shadow: 0 14px 34px -12px oklch(0.2 0.12 266 / 0.6);
+    box-shadow: 0 14px 34px -12px oklch(0.22 0 0 / 0.6);
     pointer-events: auto;
     animation: up 0.3s var(--ease-out);
   }
@@ -66,7 +66,7 @@
   }
   .action {
     font-weight: 700;
-    color: oklch(0.85 0.09 255);
+    color: rgb(181 211 248);
   }
   .action:hover {
     color: var(--on-deep);

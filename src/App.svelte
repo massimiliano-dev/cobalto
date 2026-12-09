@@ -149,14 +149,14 @@
   .shell {
     position: relative;
     display: grid;
-    grid-template-columns: 236px minmax(320px, 380px) 1fr;
+    grid-template-columns: 288px minmax(320px, 400px) 1fr;
     height: 100vh;
     background: var(--paper);
   }
 
   @media (max-width: 1100px) {
     .shell {
-      grid-template-columns: 210px minmax(290px, 330px) 1fr;
+      grid-template-columns: 262px minmax(290px, 340px) 1fr;
     }
   }
 </style>

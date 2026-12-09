@@ -159,8 +159,8 @@
     <section class="hero" data-tauri-drag-region>
       <div class="brand" data-tauri-drag-region>
         <svg width="34" height="34" viewBox="0 0 1024 1024" aria-hidden="true">
-          <rect x="64" y="64" width="896" height="896" rx="208" fill="oklch(0.98 0.012 255)" />
-          <path d="M262 352 L512 540 L762 352" fill="none" stroke="oklch(0.42 0.2 263)" stroke-width="64" stroke-linecap="round" stroke-linejoin="round" />
+          <rect x="64" y="64" width="896" height="896" rx="208" fill="rgb(238 245 255)" />
+          <path d="M262 352 L512 540 L762 352" fill="none" stroke="rgb(9 105 218)" stroke-width="64" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
         Cobalto
       </div>
@@ -329,7 +329,7 @@
     display: grid;
     place-items: center;
     padding: 24px;
-    background: oklch(0.25 0.1 265 / 0.35);
+    background: oklch(0.22 0 0 / 0.35);
     animation: fade 0.2s;
   }
   @keyframes fade {
@@ -344,7 +344,7 @@
     gap: clamp(24px, 5vw, 80px);
     padding: 48px clamp(28px, 6vw, 96px);
     background:
-      radial-gradient(80% 70% at 10% 0%, oklch(0.45 0.2 262) 0%, transparent 60%),
+      radial-gradient(80% 70% at 10% 0%, rgb(9 105 218) 0%, transparent 60%),
       linear-gradient(160deg, var(--cobalt-deep), var(--cobalt-night));
   }
   @media (max-width: 960px) {
@@ -371,8 +371,7 @@
   }
   .hero h1 {
     margin: 36px 0 28px;
-    font-family: var(--font-serif);
-    font-weight: 400;
+    font-weight: 650;
     font-size: clamp(2.8rem, 2rem + 3vw, 4.6rem);
     line-height: 0.98;
     letter-spacing: -0.02em;
@@ -414,9 +413,8 @@
   }
   h2 {
     margin: 0;
-    font-family: var(--font-serif);
-    font-weight: 400;
-    font-size: 1.75rem;
+    font-weight: 650;
+    font-size: var(--t-display);
     line-height: 1.1;
   }
 

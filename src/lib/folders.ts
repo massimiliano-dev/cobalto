@@ -12,6 +12,18 @@ export const roleIcon: Record<string, IconName> = {
   flagged: "star",
 };
 
+/** Colore dell'icona di ogni cartella, come in Flectar */
+export const roleColor: Record<string, string> = {
+  inbox: "var(--f-inbox)",
+  sent: "var(--f-sent)",
+  drafts: "var(--f-drafts)",
+  trash: "var(--f-trash)",
+  junk: "var(--f-junk)",
+  archive: "var(--f-archive)",
+  all: "var(--f-inbox)",
+  flagged: "var(--f-starred)",
+};
+
 const roleLabel: Record<string, string> = {
   inbox: "Posta in arrivo",
   sent: "Inviata",

@@ -340,8 +340,8 @@
     justify-items: center;
     gap: 8px;
     border-radius: var(--r-lg);
-    border: 2px dashed oklch(0.5 0.215 263 / 0.5);
-    background: oklch(0.965 0.022 258 / 0.92);
+    border: 2px dashed rgb(9 105 218 / 0.5);
+    background: rgb(238 245 255 / 0.92);
     color: var(--cobalt);
     font-weight: 650;
     pointer-events: none;
@@ -356,8 +356,8 @@
     color: var(--on-deep);
   }
   .title {
+    font-weight: 650;
     flex: 1;
-    font-family: var(--font-serif);
     font-size: 1.15rem;
   }
   header .icon-btn {
@@ -543,7 +543,7 @@
     box-shadow: inset 0 0 0 1px var(--rule);
   }
   .tone:hover {
-    box-shadow: inset 0 0 0 1px oklch(0.8 0.08 260);
+    box-shadow: inset 0 0 0 1px rgb(181 211 248);
     background: var(--cobalt-mist);
   }
   .tone.undo {
@@ -558,10 +558,10 @@
     border-radius: var(--r-md);
     background: var(--paper);
     color: var(--cobalt);
-    box-shadow: inset 0 0 0 1px oklch(0.86 0.06 260);
+    box-shadow: inset 0 0 0 1px rgb(181 211 248);
   }
   .ai-input:focus-within {
-    box-shadow: inset 0 0 0 1px var(--cobalt), 0 0 0 3px oklch(0.5 0.215 263 / 0.12);
+    box-shadow: inset 0 0 0 1px var(--cobalt), 0 0 0 3px rgb(9 105 218 / 0.12);
   }
   .ai-input input {
     flex: 1;

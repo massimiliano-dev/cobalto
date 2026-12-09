@@ -239,7 +239,7 @@
     display: flex;
     flex-direction: column;
     background: var(--paper);
-    box-shadow: -1px 0 0 var(--rule), -24px 0 48px -28px oklch(0.3 0.12 264 / 0.35);
+    box-shadow: -1px 0 0 var(--rule), -24px 0 48px -28px oklch(0.22 0 0 / 0.35);
     animation: drawer 0.38s var(--ease-out);
   }
   @keyframes drawer {
@@ -268,9 +268,8 @@
   }
   h2 {
     margin: 0;
-    font-family: var(--font-serif);
-    font-weight: 400;
-    font-size: 1.55rem;
+    font-weight: 650;
+    font-size: var(--t-xl);
     color: var(--ink);
   }
   .who {
@@ -298,9 +297,8 @@
     margin: 0 0 6px;
   }
   .empty-title {
-    font-family: var(--font-serif);
-    font-style: italic;
-    font-size: 1.9rem;
+    font-weight: 650;
+    font-size: var(--t-display);
     line-height: 1.1;
     color: var(--ink-2);
   }
@@ -326,7 +324,7 @@
   }
   .sugg button:hover {
     background: var(--cobalt-mist);
-    box-shadow: inset 0 0 0 1px oklch(0.82 0.08 260);
+    box-shadow: inset 0 0 0 1px rgb(181 211 248);
     transform: translateX(3px);
   }
 
@@ -357,7 +355,7 @@
     top: 3px;
     bottom: 3px;
     width: 1px;
-    background: linear-gradient(var(--cobalt), oklch(0.5 0.215 263 / 0.1));
+    background: linear-gradient(var(--cobalt), rgb(9 105 218 / 0.1));
   }
   .md {
     line-height: 1.55;
@@ -471,11 +469,11 @@
     padding: 8px 8px 8px 14px;
     border-radius: var(--r-lg);
     background: var(--paper);
-    box-shadow: inset 0 0 0 1px var(--rule), 0 8px 20px -14px oklch(0.3 0.12 264 / 0.4);
+    box-shadow: inset 0 0 0 1px var(--rule), 0 8px 20px -14px oklch(0.22 0 0 / 0.4);
     transition: box-shadow 0.15s;
   }
   .composer:focus-within {
-    box-shadow: inset 0 0 0 1px var(--cobalt), 0 0 0 3px oklch(0.5 0.215 263 / 0.12);
+    box-shadow: inset 0 0 0 1px var(--cobalt), 0 0 0 3px rgb(9 105 218 / 0.12);
   }
   textarea {
     flex: 1;

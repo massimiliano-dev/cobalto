@@ -59,7 +59,8 @@
     margin: 2px 4px 14px;
     padding: 10px 8px 8px;
     border-radius: var(--r-md);
-    background: oklch(1 0 0 / 0.06);
+    background: var(--paper);
+    box-shadow: inset 0 0 0 1px var(--rule-soft);
   }
   .mini-head {
     display: flex;
@@ -69,21 +70,21 @@
   }
   .mini-title {
     flex: 1;
-    font-family: var(--font-serif);
-    font-size: 1.08rem;
+    font-size: var(--t-sm);
+    font-weight: 650;
     text-transform: capitalize;
-    color: var(--on-deep);
+    color: var(--ink);
   }
   .mini-head button {
     width: 24px;
     height: 24px;
     border-radius: 6px;
-    color: var(--on-deep-2);
+    color: var(--ink-3);
     font-size: 1rem;
   }
   .mini-head button:hover {
-    background: oklch(1 0 0 / 0.1);
-    color: var(--on-deep);
+    background: var(--cobalt-mist);
+    color: var(--cobalt);
   }
   .mini-grid {
     display: grid;
@@ -94,7 +95,7 @@
   .dow {
     font-size: 0.62rem;
     font-weight: 700;
-    color: var(--on-deep-3);
+    color: var(--ink-3);
     padding-bottom: 3px;
   }
   .cell {
@@ -102,33 +103,34 @@
     border-radius: 6px;
     font-size: 0.72rem;
     font-variant-numeric: tabular-nums;
-    color: var(--on-deep-2);
+    color: var(--ink-2);
     transition: background var(--dur-fast), color var(--dur-fast);
   }
   .cell:hover {
-    background: oklch(1 0 0 / 0.1);
-    color: var(--on-deep);
+    background: var(--cobalt-mist);
+    color: var(--cobalt);
   }
   .cell.other {
-    color: var(--on-deep-3);
+    color: var(--ink-3);
     opacity: 0.6;
   }
   .cell.shown {
-    background: oklch(1 0 0 / 0.1);
-    color: var(--on-deep);
+    background: var(--cobalt-mist);
+    color: var(--ink);
   }
   .cell.today {
-    background: var(--paper);
-    color: var(--cobalt-deep);
+    background: var(--cobalt);
+    color: var(--on-deep);
     font-weight: 700;
   }
 
   .section {
-    margin: 6px 12px 4px;
-    font-family: var(--font-serif);
-    font-style: italic;
-    font-size: 1rem;
-    color: var(--on-deep-3);
+    margin: 6px 8px 4px;
+    font-size: 0.68rem;
+    font-weight: 650;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--ink-3);
   }
   .cal-row {
     display: flex;
@@ -139,11 +141,11 @@
     padding: 0 12px;
     border-radius: var(--r-sm);
     font-size: var(--t-sm);
-    color: var(--on-deep);
+    color: var(--ink);
     transition: background var(--dur-fast), opacity var(--dur);
   }
   .cal-row:hover:not(:disabled) {
-    background: oklch(1 0 0 / 0.07);
+    background: var(--paper-3);
   }
   .cal-row.off {
     opacity: 0.5;
@@ -154,7 +156,6 @@
     height: 12px;
     border-radius: 4px;
     background: oklch(0.72 0.14 var(--h));
-    box-shadow: inset 0 0 0 1px oklch(1 0 0 / 0.25);
     transition: background var(--dur);
   }
   .off .swatch {
@@ -176,7 +177,7 @@
     border-radius: 50%;
     font-size: 0.65rem;
     font-weight: 800;
-    background: var(--on-deep);
-    color: var(--cobalt-deep);
+    background: var(--cobalt);
+    color: var(--on-deep);
   }
 </style>

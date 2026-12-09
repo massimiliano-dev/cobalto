@@ -1,8 +1,7 @@
 <script lang="ts">
   import { mail } from "./state.svelte";
   import Icon from "./Icon.svelte";
-  import { folderLabel } from "./folders";
-  import { dateGroup, displayName, listDate } from "./format";
+  import { displayName, initials, listDate, senderHue } from "./format";
   import type { Envelope } from "./api";
   import type { Thread } from "./threads";
   import { collapse } from "./motion";
@@ -14,17 +13,6 @@
 
   // Nelle cartelle di invio mostriamo il destinatario, non il mittente
   let outgoing = $derived(["sent", "drafts"].includes(mail.currentFolder?.role ?? ""));
-
-  let groups = $derived.by(() => {
-    const out: { label: string; items: Thread[] }[] = [];
-    for (const t of mail.rows) {
-      const label = mail.searchResults ? "Risultati" : dateGroup(t.latest.date);
-      const last = out.at(-1);
-      if (last && last.label === label) last.items.push(t);
-      else out.push({ label, items: [t] });
-    }
-    return out;
-  });
 
   $effect(() => {
     if (!sentinel || !scroller) return;
@@ -72,33 +60,18 @@
   }
 
   const has = (t: Thread, uid: number | null) => t.messages.some((m: Envelope) => m.uid === uid);
+  // L'avatar è di chi compare nella riga: il destinatario nelle cartelle di invio
+  const face = (t: Thread) => (outgoing ? (t.latest.to[0] ?? t.latest.from) : t.latest.from);
 </script>
 
 <section class="list">
   <header data-tauri-drag-region>
-    <div class="title-row" data-tauri-drag-region>
-      <h1 data-tauri-drag-region>{folderLabel(mail.currentFolder)}</h1>
-      <button class="icon-btn" class:spin={mail.syncing} onclick={() => mail.refresh()} title="Aggiorna">
-        <Icon name="refresh" size={16} />
-      </button>
-    </div>
-    <p class="meta" data-tauri-drag-region>
-      {#if mail.searchResults}
-        {mail.searchResults.length} risultati per «{mail.query}»
-      {:else if mail.currentFolder?.unseen}
-        <strong>{mail.currentFolder.unseen} da leggere</strong> · {mail.total} messaggi
-      {:else if mail.total}
-        {mail.total} messaggi
-      {:else}
-        &nbsp;
-      {/if}
-    </p>
     <label class="search">
       <Icon name="search" size={15} />
       <input
         id="search"
         type="search"
-        placeholder="Cerca in questa cartella"
+        placeholder="Cerca nella posta"
         bind:value={query}
         oninput={onSearchInput}
         onkeydown={(e) => {
@@ -115,7 +88,13 @@
       />
       {#if mail.searching}<span class="dot-pulse"></span>{:else}<kbd>/</kbd>{/if}
     </label>
+    <button class="icon-btn" class:spin={mail.syncing} onclick={() => mail.refresh()} title="Aggiorna" aria-label="Aggiorna">
+      <Icon name="refresh" size={16} />
+    </button>
   </header>
+  {#if mail.searchResults}
+    <p class="meta">{mail.searchResults.length} risultati per «{mail.query}»</p>
+  {/if}
 
   <div class="scroll" bind:this={scroller}>
     {#if mail.listLoading && !mail.visible.length}
@@ -144,14 +123,13 @@
 
     <!-- Cambio cartella: il blocco si ricrea e le righe arrivano in cascata, senza animare le uscite -->
     {#key `${mail.accountId}:${mail.folder}:${mail.searchResults ? mail.query : ""}`}
-    {#each groups as g, gi (g.label)}
-      <div class="group" style:--i={gi * 3}>{g.label}</div>
-      {#each g.items as t, i (t.messages[0].uid)}
+    {#each mail.rows as t, i (t.messages[0].uid)}
         {@const m = t.latest}
+        {@const f = face(t)}
         <div
           in:collapse={{ enabled: mail.fresh.has(m.uid) }}
           out:collapse
-          style:--i={Math.min(gi * 3 + i, 12)}
+          style:--i={Math.min(i, 12)}
           class="row"
           class:unread={t.unread > 0}
           class:selected={has(t, mail.selectedUid)}
@@ -161,16 +139,20 @@
           onclick={() => mail.open(m.uid)}
           onkeydown={(e) => e.key === "Enter" && mail.open(m.uid)}
         >
-          <span class="ink" aria-hidden="true"></span>
-          <div class="line1">
-            <span class="from">{who(t)}</span>
-            {#if t.messages.length > 1}<span class="count" title="{t.messages.length} messaggi">{t.messages.length}</span>{/if}
-            {#if t.hasAttachments}<span class="glyph"><Icon name="clip" size={13} /></span>{/if}
-            {#if m.answered}<span class="glyph" title="Risposto"><Icon name="reply" size={13} /></span>{/if}
-            <time>{listDate(m.date)}</time>
+          <span class="avatar" style:--h={senderHue(f.email)} aria-hidden="true">{initials(f)}</span>
+          <div class="text">
+            <div class="line1">
+              <span class="from">{who(t)}</span>
+              {#if t.unread > 0}<span class="dot" aria-label="Da leggere"></span>{/if}
+              {#if t.messages.length > 1}<span class="count" title="{t.messages.length} messaggi">{t.messages.length}</span>{/if}
+              <span class="spacer"></span>
+              {#if t.hasAttachments}<span class="glyph"><Icon name="clip" size={13} /></span>{/if}
+              {#if m.answered}<span class="glyph" title="Risposto"><Icon name="reply" size={13} /></span>{/if}
+              <time>{listDate(m.date)}</time>
+            </div>
+            <div class="subject">{m.subject || "(senza oggetto)"}</div>
+            {#if m.preview}<div class="preview">{m.preview}</div>{/if}
           </div>
-          <div class="subject">{m.subject || "(senza oggetto)"}</div>
-          {#if m.preview}<div class="preview">{m.preview}</div>{/if}
 
           <div class="quick">
             <button title="Archivia (E)" onclick={(e) => (e.stopPropagation(), mail.archive(m.uid))}><Icon name="archive" size={15} /></button>
@@ -188,7 +170,6 @@
             {#key t.flagged}<span class="star"><Icon name="star" size={14} fill={t.flagged} /></span>{/key}
           </button>
         </div>
-      {/each}
     {/each}
     {/key}
 
@@ -203,34 +184,19 @@
     display: flex;
     flex-direction: column;
     min-height: 0;
-    background: var(--paper-2);
+    background: var(--paper);
     border-right: 1px solid var(--rule);
   }
 
   header {
-    padding: 40px 18px 12px 20px;
-    border-bottom: 1px solid var(--rule);
-  }
-  :global(.shell:not(.mac)) header {
-    padding-top: 18px;
-  }
-  .title-row {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 8px;
+    gap: 6px;
+    padding: 44px 12px 10px;
+    border-bottom: 1px solid var(--rule-soft);
   }
-  h1 {
-    margin: 0;
-    font-family: var(--font-serif);
-    font-weight: 400;
-    font-size: 1.85rem;
-    line-height: 1.1;
-    letter-spacing: -0.01em;
-    color: var(--ink);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  :global(.shell:not(.mac)) header {
+    padding-top: 14px;
   }
   .spin :global(svg) {
     animation: rot 0.9s linear infinite;
@@ -241,29 +207,29 @@
     }
   }
   .meta {
-    margin: 2px 0 12px;
-    font-size: var(--t-sm);
+    margin: 0;
+    padding: 8px 16px 0;
+    font-size: var(--t-xs);
+    font-weight: 600;
     color: var(--ink-3);
-  }
-  .meta strong {
-    color: var(--cobalt);
-    font-weight: 650;
   }
 
   .search {
+    flex: 1;
+    min-width: 0;
     display: flex;
     align-items: center;
     gap: 8px;
-    height: 34px;
+    height: 32px;
     padding: 0 8px 0 10px;
     border-radius: var(--r-sm);
-    background: var(--paper);
+    background: var(--paper-2);
     color: var(--ink-3);
     box-shadow: inset 0 0 0 1px var(--rule);
     transition: box-shadow 0.15s;
   }
   .search:focus-within {
-    box-shadow: inset 0 0 0 1px var(--cobalt), 0 0 0 3px oklch(0.5 0.215 263 / 0.12);
+    box-shadow: inset 0 0 0 1px var(--cobalt), 0 0 0 3px rgb(9 105 218 / 0.12);
     color: var(--cobalt);
   }
   .search input {
@@ -288,109 +254,81 @@
     overscroll-behavior: contain;
   }
 
-  /* I giorni come in un'agenda: serif corsivo, non etichette maiuscole */
-  .group {
-    position: sticky;
-    top: 0;
-    z-index: 2;
-    padding: 14px 20px 4px;
-    font-family: var(--font-serif);
-    font-style: italic;
-    font-size: 1.02rem;
-    line-height: 1.2;
-    color: var(--ink-3);
-    background: linear-gradient(var(--paper-2) 72%, oklch(0.977 0.011 255 / 0));
-    animation: settle var(--dur) var(--ease-ink) backwards;
-    animation-delay: calc(var(--i) * 18ms);
+  .scroll {
+    padding-top: 6px;
   }
 
+  /* Righe come in Flectar: avatar, nome col punto dei non letti, oggetto e una riga di anteprima */
   .row {
     position: relative;
-    margin: 0 8px;
-    padding: 10px 12px 11px 22px;
+    display: flex;
+    gap: 10px;
+    margin: 0 6px 2px;
+    padding: 9px 10px 10px;
     border-radius: var(--r-md);
     outline: none;
-    transition: background var(--dur-fast), box-shadow var(--dur);
+    transition: background var(--dur-fast);
     animation: settle var(--dur) var(--ease-ink) backwards;
     animation-delay: calc(var(--i) * 18ms);
   }
-  .row + .row::before {
-    content: "";
-    position: absolute;
-    top: 0;
-    left: 22px;
-    right: 12px;
-    border-top: 1px solid var(--rule-soft);
-  }
   .row:hover {
-    background: var(--paper);
+    background: var(--paper-2);
   }
-  .row:hover::before,
-  .row:hover + .row::before,
-  .row.selected::before,
-  .row.selected + .row::before {
-    border-color: transparent;
-  }
+  /* Selezione grigia, come in Flectar: il blu resta per i non letti */
   .row.selected {
-    background: var(--paper);
-    box-shadow: 0 0 0 1px var(--rule), 0 6px 18px -10px oklch(0.4 0.15 262 / 0.35);
-  }
-  /* Selezione: il punto d'inchiostro diventa un anello (pieno se il messaggio è ancora da leggere) */
-  .row.selected .ink {
-    transform: scale(1);
-    background: transparent;
-    box-shadow: inset 0 0 0 1.6px var(--cobalt);
-  }
-  .row.selected.unread .ink {
-    background: var(--cobalt);
-  }
-  .row.selected .from {
-    color: var(--cobalt-deep);
+    background: var(--paper-3);
   }
 
-  /* Il punto d'inchiostro dei non letti */
-  .ink {
-    position: absolute;
-    left: 9px;
-    top: 16px;
-    width: 7px;
-    height: 7px;
+  .avatar {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    margin-top: 1px;
     border-radius: 50%;
-    background: var(--cobalt);
-    transform: scale(0);
-    transition:
-      transform var(--dur) var(--ease-ink),
-      background var(--dur-fast),
-      box-shadow var(--dur-fast);
+    font-size: 0.7rem;
+    font-weight: 700;
+    color: oklch(0.32 0.14 var(--h));
+    background: oklch(0.92 0.045 var(--h));
   }
-  .unread .ink {
-    transform: scale(1);
+  .text {
+    flex: 1;
+    min-width: 0;
   }
 
   .line1 {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     gap: 6px;
     min-width: 0;
   }
   .from {
-    flex: 1;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     font-size: var(--t-md);
-    font-weight: 500;
+    font-weight: 550;
     color: var(--ink-2);
   }
   .unread .from {
     font-weight: 680;
     color: var(--ink);
   }
+  .dot {
+    flex: none;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--cobalt);
+  }
+  .spacer {
+    flex: 1;
+  }
   /* Quanti messaggi nella conversazione */
   .count {
     flex: none;
-    align-self: center;
     min-width: 18px;
     height: 16px;
     padding: 0 5px;
@@ -409,7 +347,6 @@
   }
   .glyph {
     color: var(--ink-3);
-    align-self: center;
     display: inline-flex;
   }
   time {
@@ -423,9 +360,10 @@
     font-weight: 600;
   }
   .subject {
-    margin-top: 2px;
+    margin-top: 1px;
     padding-right: 22px;
     font-size: var(--t-sm);
+    font-weight: 550;
     color: var(--ink-2);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -433,18 +371,16 @@
   }
   .unread .subject {
     color: var(--ink);
-    font-weight: 600;
+    font-weight: 650;
   }
   .preview {
-    margin-top: 2px;
+    margin-top: 1px;
+    padding-right: 22px;
     font-size: var(--t-sm);
-    line-height: 1.4;
     color: var(--ink-3);
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    -webkit-box-orient: vertical;
     overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .flag {
@@ -462,7 +398,7 @@
   }
   .flag.on {
     opacity: 1;
-    color: var(--cobalt);
+    color: var(--f-starred);
   }
   .flag.on .star {
     animation: stamp 0.32s var(--ease-ink);
@@ -486,7 +422,7 @@
     padding: 2px;
     border-radius: 8px;
     background: var(--paper);
-    box-shadow: 0 0 0 1px var(--rule), 0 4px 12px -6px oklch(0.4 0.15 262 / 0.3);
+    box-shadow: 0 0 0 1px var(--rule), 0 4px 12px -6px rgb(9 105 218 / 0.3);
     opacity: 0;
     transform: translateY(-2px);
     pointer-events: none;
@@ -522,9 +458,8 @@
   }
   .empty-title {
     margin: 0 0 6px;
-    font-family: var(--font-serif);
-    font-size: 1.6rem;
-    font-style: italic;
+    font-size: var(--t-lg);
+    font-weight: 650;
     color: var(--ink-2);
   }
   .empty p {

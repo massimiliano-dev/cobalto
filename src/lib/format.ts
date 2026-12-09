@@ -33,21 +33,6 @@ export function fullDate(ts: number): string {
   return ts ? fullFmt.format(new Date(ts * 1000)) : "";
 }
 
-/** Raggruppamento della lista: Oggi, Ieri, Questa settimana, mese… */
-export function dateGroup(ts: number): string {
-  const d = new Date(ts * 1000);
-  const today = startOfDay(new Date());
-  const day = startOfDay(d);
-  if (day === today) return "Oggi";
-  if (day === today - 86400000) return "Ieri";
-  if (today - day < 7 * 86400000) return "Questa settimana";
-  const m = new Intl.DateTimeFormat("it-IT", {
-    month: "long",
-    year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric",
-  }).format(d);
-  return m.charAt(0).toUpperCase() + m.slice(1);
-}
-
 export function displayName(a: Addr | undefined): string {
   if (!a) return "";
   return a.name || a.email.split("@")[0] || a.email;
@@ -60,11 +45,11 @@ export function initials(a: Addr | undefined): string {
   return (parts[0][0] + (parts.length > 1 ? parts[parts.length - 1][0] : "")).toUpperCase();
 }
 
-/** Tonalità di blu stabile per mittente: tutta la palette resta nel blu. */
+/** Tonalità stabile per mittente, su tutta la ruota dei colori (come i loghi colorati di Flectar). */
 export function senderHue(email: string): number {
   let h = 0;
   for (const c of email) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  return 215 + (h % 50); // 215–265: dall'azzurro al blu oltremare
+  return h % 360;
 }
 
 export function formatAddr(a: Addr): string {

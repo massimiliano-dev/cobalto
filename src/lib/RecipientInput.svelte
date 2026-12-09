@@ -195,7 +195,7 @@
   }
   .chip.bad {
     background: transparent;
-    box-shadow: inset 0 0 0 1px oklch(0.75 0.08 260);
+    box-shadow: inset 0 0 0 1px rgb(143 184 234);
     border: 1px dashed transparent;
   }
   .chip button {
