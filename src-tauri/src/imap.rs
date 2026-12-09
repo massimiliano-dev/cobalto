@@ -151,13 +151,6 @@ pub async fn credential(acc: &Account) -> Result<Credential> {
 }
 
 pub async fn connect(acc: &Account, cred: &Credential) -> Result<ImapSession> {
-    let t0 = Instant::now(); // TEMP-TIMING
-    let r = connect_inner(acc, cred).await;
-    crate::timing(format!("connessione {}ms {}", t0.elapsed().as_millis(), if r.is_ok() { "ok" } else { "errore" }));
-    r
-}
-
-async fn connect_inner(acc: &Account, cred: &Credential) -> Result<ImapSession> {
     let fut = async {
         let tcp = TcpStream::connect((acc.imap_host.as_str(), acc.imap_port)).await?;
         let tls = async_native_tls::connect(acc.imap_host.as_str(), tcp).await?;
@@ -203,6 +196,16 @@ fn login_hint(acc: &Account, err: &str) -> String {
     } else {
         format!("Accesso rifiutato: {info}")
     }
+}
+
+/// Tempo massimo di un'operazione: oltre, la connessione è da considerare persa
+/// (capita con Exchange: senza limite un comando restava appeso per 5-10 minuti).
+pub fn time_limit(lane: &str) -> Duration {
+    Duration::from_secs(match lane {
+        "ui" => 120,             // apertura di messaggi con allegati grandi
+        "sync" | "counts" => 30, // elenchi e conteggi: di solito 1-3 secondi
+        _ => 60,                 // ricerca e prefetch (che salva man mano: non perde lavoro)
+    })
 }
 
 impl Conn {

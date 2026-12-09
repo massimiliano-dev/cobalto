@@ -33,37 +33,29 @@ struct App {
     search_gen: std::sync::atomic::AtomicU64,
 }
 
-/// Esegue un'operazione IMAP sulla corsia indicata; se fallisce invalida la
-/// connessione e ritenta una volta su una connessione nuova.
-// TEMP-TIMING: misura attesa della corsia ed esecuzione, da togliere dopo la diagnosi
-pub(crate) fn timing(line: String) {
-    use std::io::Write;
-    let path = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join("Library/Caches/it.keynet.cobalto/timing.log");
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-        let _ = writeln!(f, "{} {line}", chrono::Local::now().format("%H:%M:%S%.3f"));
-    }
-}
-
+/// Esegue un'operazione IMAP sulla corsia indicata, con un tempo massimo: se fallisce
+/// o il server non risponde, butta la connessione e ritenta una volta su una nuova.
 macro_rules! with_imap {
     ($app:expr, $acc:expr, $lane:expr, |$s:ident| $body:expr) => {{
-        let t0 = std::time::Instant::now();
         let mut conn = $app.pool.lane(&$acc.id, $lane).await;
-        let waited = t0.elapsed().as_millis();
-        let first: Result<_> = async {
-            let $s = conn.session(&$acc).await?;
-            $body
-        }
-        .await;
-        let label: String = stringify!($body).chars().take(60).collect();
-        crate::timing(format!("{:<9} attesa {:>5}ms  esecuzione {:>5}ms  {}", $lane, waited, t0.elapsed().as_millis() - waited, label));
-        match first {
-            Ok(v) => Ok(v),
-            Err(AppError::Imap(_)) | Err(AppError::Io(_)) => {
-                conn.invalidate();
+        let mut retried = false;
+        loop {
+            let run = async {
                 let $s = conn.session(&$acc).await?;
                 $body
+            };
+            let res: Result<_> = tokio::time::timeout(imap::time_limit($lane), run).await.unwrap_or_else(|_| {
+                Err(AppError::Io(std::io::Error::new(std::io::ErrorKind::TimedOut, "il server non risponde")))
+            });
+            if !matches!(res, Err(AppError::Imap(_) | AppError::Io(_))) {
+                break res;
             }
-            Err(e) => Err(e),
+            // Dopo un errore o un timeout la sessione può essere a metà di una risposta: non si riusa
+            conn.invalidate();
+            if retried {
+                break res;
+            }
+            retried = true;
         }
     }};
 }
