@@ -20,6 +20,8 @@
 
   $effect(() => {
     if (!sentinel || !scroller) return;
+    // Rifatto a ogni pagina e a fine sincronizzazione: se il fondo è ancora in vista carica la successiva
+    void mail.messages.length, mail.syncing;
     const io = new IntersectionObserver((entries) => entries[0].isIntersecting && mail.loadMore(), {
       root: scroller,
       rootMargin: "400px",

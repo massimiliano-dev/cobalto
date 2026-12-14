@@ -184,6 +184,9 @@ class MailState {
   private lastUid: Record<string, number> = {};
   private unseenByAccount = $state<Record<string, number>>({});
   private checking = false;
+  private recheck = false;
+  private bgSyncing = false;
+  private loadingMore = false;
   private loadToken = 0;
   private messageToken = 0;
   private toastId = 0;
@@ -264,6 +267,19 @@ class MailState {
     cal.start();
     // Tornando sull'app si ricontrolla subito: badge e notifiche non restano indietro
     window.addEventListener("focus", () => this.checkInboxes());
+    // Push dal server (IDLE): nuova posta e letture da altri dispositivi in un paio di secondi.
+    // Gli avvisi arrivano a raffiche (EXISTS, RECENT, FETCH): si aspetta che finiscano
+    let pushed: ReturnType<typeof setTimeout> | undefined;
+    let mine = false;
+    listen<string>("inbox-changed", (e) => {
+      mine ||= e.payload === this.accountId;
+      clearTimeout(pushed);
+      pushed = setTimeout(() => {
+        this.checkInboxes();
+        if (mine && this.currentFolder?.role === "inbox") this.backgroundSync();
+        mine = false;
+      }, 500);
+    });
     // Link mailto: cliccati dentro un'email (li intercetta il backend)
     listen<string>("compose-to", (e) => {
       this.startCompose();
@@ -288,35 +304,45 @@ class MailState {
     return inbox?.unseen ?? this.unseenByAccount[accountId] ?? 0;
   }
 
-  /** Nuova posta su tutti gli account: notifiche di sistema e numero sul Dock. */
+  /** Nuova posta su tutti gli account, in parallelo: un server lento non fa aspettare gli altri. */
   private async checkInboxes() {
-    if (this.checking) return;
-    this.checking = true;
-    for (const acc of this.accounts) {
-      try {
-        const known = this.lastUid[acc.id];
-        const res = await api.inboxCheck(acc.id, known ?? null);
-        this.lastUid[acc.id] = res.lastUid;
-        const inbox = this.folders[acc.id]?.find((f) => f.role === "inbox");
-        const inboxPath = inbox?.path ?? "INBOX";
-        if (this.recentlyTouched(acc.id, inboxPath)) {
-          // conteggio forse di prima delle tue letture: si chiede alla connessione che le ha salvate
-          this.syncUnseen(acc.id, inboxPath);
-        } else {
-          this.unseenByAccount[acc.id] = res.unseen;
-          if (inbox) inbox.unseen = res.unseen;
-        }
-        const moved = this.applyRules(acc.id, inboxPath, res.new);
-        const arrived = res.new.filter((m) => !moved.has(m.uid));
-        if (known !== undefined && arrived.length) {
-          await this.notify(acc, arrived);
-          if (acc.id === this.accountId && this.currentFolder?.role === "inbox") this.backgroundSync();
-        }
-      } catch {
-        // Rete assente o account da ricollegare: lo dirà la prossima azione esplicita
-      }
+    if (this.checking) {
+      this.recheck = true; // avviso arrivato a metà controllo: si rifà appena finito
+      return;
     }
+    this.checking = true;
+    do {
+      this.recheck = false;
+      await Promise.all(this.accounts.map((acc) => this.checkInbox(acc)));
+    } while (this.recheck);
     this.checking = false;
+  }
+
+  /** Notifiche di sistema, numero sul Dock e regole per un account. */
+  private async checkInbox(acc: Account) {
+    api.watch(acc.id).catch(() => {});
+    try {
+      const known = this.lastUid[acc.id];
+      const res = await api.inboxCheck(acc.id, known ?? null);
+      this.lastUid[acc.id] = res.lastUid;
+      const inbox = this.folders[acc.id]?.find((f) => f.role === "inbox");
+      const inboxPath = inbox?.path ?? "INBOX";
+      if (this.recentlyTouched(acc.id, inboxPath)) {
+        // conteggio forse di prima delle tue letture: si chiede alla connessione che le ha salvate
+        this.syncUnseen(acc.id, inboxPath);
+      } else {
+        this.unseenByAccount[acc.id] = res.unseen;
+        if (inbox) inbox.unseen = res.unseen;
+      }
+      const moved = this.applyRules(acc.id, inboxPath, res.new);
+      const arrived = res.new.filter((m) => !moved.has(m.uid));
+      if (known !== undefined && arrived.length) {
+        await this.notify(acc, arrived);
+        if (acc.id === this.accountId && this.currentFolder?.role === "inbox") this.backgroundSync();
+      }
+    } catch {
+      // Rete assente o account da ricollegare: lo dirà la prossima azione esplicita
+    }
   }
 
   private async notify(acc: Account, messages: Envelope[]) {
@@ -469,9 +495,10 @@ class MailState {
   }
 
   async loadMore() {
-    if (!this.accountId || !this.hasMore || this.listLoading || this.searchResults || this.filterResults) return;
+    // Non durante la prima pagina: al suo arrivo rimpiazzerebbe quella dopo, lasciando un buco
+    if (!this.accountId || !this.hasMore || this.listLoading || this.loadingMore || this.syncing || this.searchResults || this.filterResults) return;
     const token = this.loadToken;
-    this.listLoading = true;
+    this.listLoading = this.loadingMore = true;
     try {
       const next = await api.list(this.accountId, this.folder, this.page + 1);
       if (token !== this.loadToken) return;
@@ -482,7 +509,7 @@ class MailState {
     } catch (e) {
       this.toast(errorText(e), "error");
     } finally {
-      this.listLoading = false;
+      this.listLoading = this.loadingMore = false;
     }
   }
 
@@ -492,10 +519,11 @@ class MailState {
   }
 
   private async backgroundSync() {
-    if (!this.accountId || this.syncing || document.hidden || this.searchResults || this.filterResults) return;
+    if (!this.accountId || this.syncing || this.bgSyncing || document.hidden || this.searchResults || this.filterResults) return;
     const accountId = this.accountId;
     const folder = this.folder;
     const token = this.loadToken;
+    this.bgSyncing = true;
     try {
       const page = await api.list(accountId, folder, 0);
       if (token !== this.loadToken) return;
@@ -509,6 +537,8 @@ class MailState {
       this.loadFolders(accountId);
     } catch {
       // Silenzioso: riproveremo al prossimo giro
+    } finally {
+      this.bgSyncing = false;
     }
   }
 

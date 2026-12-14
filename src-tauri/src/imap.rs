@@ -150,9 +150,9 @@ impl async_imap::Authenticator for XOAuth2 {
 
 pub async fn credential(acc: &Account) -> Result<Credential> {
     if acc.is_oauth() {
-        Ok(Credential::Token(crate::oauth::access_token(acc).await?))
+        crate::oauth::access_token(acc).await.map(Credential::Token)
     } else {
-        Ok(Credential::Password(crate::store::get_secret(&format!("account:{}", acc.id))?))
+        crate::store::get_secret(&format!("account:{}", acc.id)).map(Credential::Password)
     }
 }
 
@@ -489,24 +489,78 @@ pub async fn related(s: &mut ImapSession, folder: &str, ids: &[String]) -> Resul
 pub struct Page {
     pub messages: Vec<Envelope>,
     pub total: u32,
+    pub uid_validity: u32,
 }
 
-pub async fn list(s: &mut ImapSession, folder: &str, page: u32, size: u32) -> Result<Page> {
+/// Una pagina della cartella. Dei messaggi già in `known` (la cache, valida se ha la stessa
+/// UIDVALIDITY) si chiedono solo i flag e si scaricano solo i nuovi: su Exchange intestazioni e
+/// anteprima di 50 messaggi costano 1,3-2,5 secondi, i soli flag 0,2.
+pub async fn list(s: &mut ImapSession, folder: &str, page: u32, size: u32, known: &[Envelope], known_validity: u32) -> Result<Page> {
     let mb = s.select(folder).await?;
     let total = mb.exists;
+    let uid_validity = mb.uid_validity.unwrap_or(0);
     let end = total.saturating_sub(page * size);
     if end == 0 {
-        return Ok(Page { messages: vec![], total });
+        return Ok(Page { messages: vec![], total, uid_validity });
     }
-    let start = end.saturating_sub(size - 1).max(1);
-    let fetches: Vec<Fetch> = s
-        .fetch(format!("{start}:{end}"), LIST_ITEMS)
-        .await?
-        .try_collect()
-        .await?;
-    let mut messages: Vec<Envelope> = fetches.iter().filter_map(envelope_from).collect();
+    let range = format!("{}:{end}", end.saturating_sub(size - 1).max(1));
+    let mut messages = Vec::new();
+    let mut missing = Vec::new();
+    if known.is_empty() || uid_validity == 0 || known_validity != uid_validity {
+        let fetches: Vec<Fetch> = s.fetch(range, LIST_ITEMS).await?.try_collect().await?;
+        messages.extend(fetches.iter().filter_map(envelope_from));
+    } else {
+        let known: HashMap<u32, &Envelope> = known.iter().map(|m| (m.uid, m)).collect();
+        let flags: Vec<Fetch> = s.fetch(range, "(UID FLAGS)").await?.try_collect().await?;
+        for f in &flags {
+            let Some(uid) = f.uid else { continue };
+            let Some(m) = known.get(&uid) else {
+                missing.push(uid);
+                continue;
+            };
+            let flags: Vec<Flag> = f.flags().collect();
+            messages.push(Envelope {
+                seen: flags.iter().any(|f| matches!(f, Flag::Seen)),
+                flagged: flags.iter().any(|f| matches!(f, Flag::Flagged)),
+                answered: flags.iter().any(|f| matches!(f, Flag::Answered)),
+                ..(*m).clone()
+            });
+        }
+    }
+    if !missing.is_empty() {
+        let fetches: Vec<Fetch> = s.uid_fetch(uid_ranges(&missing), LIST_ITEMS).await?.try_collect().await?;
+        messages.extend(fetches.iter().filter_map(envelope_from));
+    }
     messages.sort_by_key(|m| std::cmp::Reverse(m.uid));
-    Ok(Page { messages, total })
+    Ok(Page { messages, total, uid_validity })
+}
+
+/// IDLE sulla Posta in arrivo finché la connessione regge: `changed` a ogni novità dal server
+/// (nuovi messaggi, cancellazioni, flag cambiati da un altro dispositivo).
+/// Termina con Ok solo se il server non supporta IDLE.
+pub async fn watch_inbox(acc: &Account, changed: impl Fn()) -> Result<()> {
+    let cred = credential(acc).await?;
+    let mut s = connect(acc, &cred).await?;
+    if !s.capabilities().await?.has_str("IDLE") {
+        return Ok(());
+    }
+    s.examine("INBOX").await?;
+    loop {
+        let mut idle = s.idle();
+        idle.init().await?;
+        let res = {
+            // Rinnovato ogni 9 minuti: router e firewall chiudono le connessioni ferme da troppo.
+            // `_stop` va tenuto in vita: lasciarlo cadere interrompe l'attesa
+            let (wait, _stop) = idle.wait_with_timeout(Duration::from_secs(9 * 60));
+            wait.await?
+        };
+        if matches!(res, async_imap::extensions::idle::IdleResponse::NewData(_)) {
+            changed();
+        }
+        s = timeout(Duration::from_secs(15), idle.done())
+            .await
+            .map_err(|_| AppError::msg("IDLE: il server non risponde"))??;
+    }
 }
 
 pub async fn search(s: &mut ImapSession, acc: &Account, folder: &str, query: &str) -> Result<Vec<Envelope>> {

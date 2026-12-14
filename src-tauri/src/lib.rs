@@ -31,6 +31,8 @@ struct App {
     oauth_pending: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     /// Numero dell'ultima ricerca chiesta: quelle superate non interrogano il server
     search_gen: std::sync::atomic::AtomicU64,
+    /// Account con la Posta in arrivo sotto IDLE
+    watching: std::sync::Mutex<std::collections::HashSet<String>>,
 }
 
 /// Esegue un'operazione IMAP sulla corsia indicata, con un tempo massimo: se fallisce
@@ -229,6 +231,9 @@ struct MessagePage {
     messages: Vec<imap::Envelope>,
     total: u32,
     has_more: bool,
+    /// Per riusare la cache solo se gli UID valgono ancora (le cache vecchie non ce l'hanno)
+    #[serde(default)]
+    uid_validity: u32,
 }
 
 #[tauri::command]
@@ -239,7 +244,12 @@ fn messages_cached(app: State<'_, App>, account_id: String, folder: String) -> O
 #[tauri::command]
 async fn messages_list(handle: AppHandle, app: State<'_, App>, account_id: String, folder: String, page: u32) -> Result<MessagePage> {
     let acc = app.store.account(&account_id)?;
-    let p = with_imap!(app, acc, "sync", |s| imap::list(s, &folder, page, PAGE_SIZE).await)?;
+    // Prima pagina: dei messaggi già in cache bastano i flag
+    let (known, validity) = match page {
+        0 => app.store.read_cache::<MessagePage>(&account_id, &folder).map_or((vec![], 0), |c| (c.messages, c.uid_validity)),
+        _ => (vec![], 0),
+    };
+    let p = with_imap!(app, acc, "sync", |s| imap::list(s, &folder, page, PAGE_SIZE, &known, validity).await)?;
     // Pagine oltre le copie tenute su disco: verrebbero scaricate e subito potate
     if ((page + 1) * PAGE_SIZE) as usize <= PREFETCH_KEEP {
         let wanted = p
@@ -254,6 +264,7 @@ async fn messages_list(handle: AppHandle, app: State<'_, App>, account_id: Strin
         has_more: (page + 1) * PAGE_SIZE < p.total,
         total: p.total,
         messages: p.messages,
+        uid_validity: p.uid_validity,
     };
     if page == 0 {
         app.store.write_cache(&account_id, &folder, &result);
@@ -540,6 +551,33 @@ async fn mail_send(app: State<'_, App>, account_id: String, mut draft: smtp::Dra
     Ok(())
 }
 
+/// Connessione in IDLE sulla Posta in arrivo dell'account: appena il server segnala una novità
+/// l'interfaccia ricontrolla, invece di aspettare il giro da 60 secondi. Una sola per account.
+#[tauri::command]
+fn inbox_watch(handle: AppHandle, app: State<'_, App>, account_id: String) {
+    if !app.watching.lock().unwrap().insert(account_id.clone()) {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        use tauri::Emitter;
+        // Finché l'account esiste: se la connessione cade dopo un po' si riapre subito,
+        // se cade appena aperta si aspetta (rete assente, accesso da ricollegare)
+        while let Ok(acc) = handle.state::<App>().store.account(&account_id) {
+            let started = std::time::Instant::now();
+            match imap::watch_inbox(&acc, || {
+                let _ = handle.emit("inbox-changed", &account_id);
+            })
+            .await
+            {
+                Ok(()) => break,
+                Err(_) if started.elapsed() > std::time::Duration::from_secs(60) => {}
+                Err(_) => tokio::time::sleep(std::time::Duration::from_secs(30)).await,
+            }
+        }
+        handle.state::<App>().watching.lock().unwrap().remove(&account_id);
+    });
+}
+
 #[tauri::command]
 async fn inbox_check(handle: AppHandle, app: State<'_, App>, account_id: String, after_uid: Option<u32>) -> Result<imap::InboxCheck> {
     let acc = app.store.account(&account_id)?;
@@ -755,6 +793,7 @@ pub fn run() {
                 jobs: ai::Jobs::default(),
                 oauth_pending: Default::default(),
                 search_gen: Default::default(),
+                watching: Default::default(),
             });
             // La finestra si crea qui (create: false nella config) per poter intercettare i link:
             // l'iframe delle email non ha script, quindi un clic su un link chiede una nuova finestra
@@ -785,6 +824,7 @@ pub fn run() {
             shared_mailboxes,
             shared_add,
             inbox_check,
+            inbox_watch,
             calendar_events,
             contacts_search,
             folders_list,

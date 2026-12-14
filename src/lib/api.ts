@@ -194,6 +194,8 @@ export const api = {
   folderUnseen: (accountId: string, folder: string) => invoke<number>("folder_unseen", { accountId, folder }),
   inboxCheck: (accountId: string, afterUid: number | null) =>
     invoke<InboxCheck>("inbox_check", { accountId, afterUid }),
+  /** IDLE sulla Posta in arrivo: avvisa con l'evento "inbox-changed" (una sola connessione per account) */
+  watch: (accountId: string) => invoke<void>("inbox_watch", { accountId }),
 
   folders: (accountId: string) => invoke<Folder[]>("folders_list", { accountId }),
   cached: (accountId: string, folder: string) =>

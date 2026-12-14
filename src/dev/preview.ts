@@ -251,6 +251,8 @@ export function installPreview() {
           // conteggio della connessione "ui", quella che ha appena salvato le letture
           await wait(150);
           return a.folder === "INBOX" ? messages.filter((m) => !m.seen).length : (folders.find((f) => f.path === a.folder)?.unseen ?? 0);
+        case "inbox_watch":
+          return null;
         case "inbox_check":
           // la connessione di sincronizzazione su Exchange vede le letture solo dopo un po':
           // qui resta sempre al conteggio iniziale, il caso peggiore
