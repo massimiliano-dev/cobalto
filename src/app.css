@@ -328,3 +328,51 @@ kbd {
     scroll-behavior: auto !important;
   }
 }
+
+/* Etichetta mentre si trascinano messaggi su una cartella */
+.drag-ghost {
+  position: fixed;
+  top: -200px;
+  left: 0;
+  max-width: 260px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: 600 13px var(--font-sans);
+  color: #fff;
+  background: var(--cobalt);
+}
+
+/* Stampa: solo il messaggio aperto, senza barre, pulsanti e assistente */
+@media print {
+  html,
+  body {
+    height: auto !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
+  .shell {
+    display: block !important;
+    height: auto !important;
+    background: #fff !important;
+  }
+  .shell > :not(.reader) {
+    display: none !important;
+  }
+  .reader,
+  .reader .scroll {
+    overflow: visible !important;
+    box-shadow: none !important;
+    margin: 0 !important;
+  }
+  .reader .msg-actions,
+  .reader .reply-bar,
+  .reader .margin,
+  .reader .quoted-toggle,
+  .reader .banner,
+  .reader .notes button {
+    display: none !important;
+  }
+}

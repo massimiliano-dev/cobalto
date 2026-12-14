@@ -232,7 +232,7 @@
   .assistant {
     position: absolute;
     z-index: 25;
-    top: 0;
+    top: 48px;
     right: 0;
     bottom: 0;
     width: min(420px, 42vw);
@@ -253,11 +253,8 @@
     display: flex;
     align-items: center;
     gap: 2px;
-    padding: 38px 12px 10px 20px;
+    padding: 14px 12px 10px 20px;
     border-bottom: 1px solid var(--rule-soft);
-  }
-  :global(.shell:not(.mac)) header {
-    padding-top: 14px;
   }
   .title {
     flex: 1;

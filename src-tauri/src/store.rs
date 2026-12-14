@@ -160,6 +160,15 @@ impl Store {
         }
     }
 
+    /// Dati locali dell'interfaccia (categorie, regole, posta programmata…): un file per nome.
+    pub fn local_get(&self, name: &str) -> Result<serde_json::Value> {
+        Ok(self.read_json(&local_file(name)?))
+    }
+
+    pub fn local_set(&self, name: &str, value: &serde_json::Value) -> Result<()> {
+        self.write_json(&local_file(name)?, value)
+    }
+
     // ---------- Messaggi completi scaricati in anticipo ----------
 
     /// Una cartella per ogni cartella IMAP; il nome in esadecimale non confonde "A B" con "A_B".
@@ -213,6 +222,17 @@ impl Store {
     }
 }
 
+/// Solo nomi semplici: il nome arriva dalla webview e diventa un percorso.
+fn local_file(name: &str) -> Result<String> {
+    let valid = name.len() <= 32
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name.chars().all(|c| c.is_ascii_lowercase() || c == '-');
+    if !valid {
+        return Err(crate::error::AppError::msg("Nome dati locali non valido"));
+    }
+    Ok(format!("local-{name}.json"))
+}
+
 pub fn set_secret(key: &str, value: &str) -> Result<()> {
     keyring::Entry::new(KEYRING_SERVICE, key)?.set_password(value)?;
     Ok(())
@@ -234,6 +254,19 @@ pub fn delete_secret(key: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::Store;
+
+    #[test]
+    fn local_data_names_are_checked() {
+        let root = std::env::temp_dir().join(format!("cobalto-test-{}", uuid::Uuid::new_v4()));
+        let store = Store::new(root.join("cfg"), root.join("cache"));
+        assert_eq!(store.local_get("tags").unwrap(), serde_json::Value::Null);
+        store.local_set("tags", &serde_json::json!({"a": 1})).unwrap();
+        assert_eq!(store.local_get("tags").unwrap()["a"], 1);
+        for bad in ["", "../x", "Tags", "a/b", "a.json", "-x", &"a".repeat(33)] {
+            assert!(store.local_set(bad, &serde_json::Value::Null).is_err(), "{bad}");
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
 
     #[test]
     fn bodies_follow_uidvalidity_and_prune() {

@@ -2,6 +2,7 @@ import {
   api,
   errorText,
   type Account,
+  type Draft,
   type Envelope,
   type Folder,
   type FolderRole,
@@ -13,12 +14,14 @@ import { openPath, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { notify } from "./sounds";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
-import { formatAddr, fullDate, textToHtml, escapeHtml, displayName } from "./format";
+import { formatAddr, fullDate, textToHtml, escapeHtml, displayName, when } from "./format";
 import { sanitizeSignature, signatureHtml, signatureText } from "./signature";
 import { providerLabel } from "./ai";
 import { learn, parseAddress } from "./contacts";
 import { cal } from "./calendar.svelte";
-import { buildThreads, matchLocal, type Thread } from "./threads";
+import { baseSubject, buildThreads, matchLocal, type Thread } from "./threads";
+import { local, type Scheduled, type Snoozed, type Tag } from "./local.svelte";
+import type { MenuItem } from "./Menu.svelte";
 
 export interface Toast {
   id: number;
@@ -50,10 +53,30 @@ export interface ComposeState {
   sending: boolean;
   /** Se presente, il composer genera subito una risposta con l'AI */
   aiIntent: string | null;
+  importance: "high" | "low" | null;
+  readReceipt: boolean;
 }
+
+export type ListFilter = "all" | "unread" | "flagged" | "tome" | "attachments";
+export type SortBy = "date" | "from" | "subject" | "size";
+
+export interface Confirm {
+  title: string;
+  text: string;
+  /** Casella facoltativa (es. "anche quelli futuri") */
+  check?: string;
+  ok: string;
+  run: (checked: boolean) => void;
+}
+
+/** Secondi per annullare un invio, come in Outlook */
+const UNDO_SEND_MS = 10_000;
+const SNOOZE_FOLDER = "Posticipati";
 
 const LAST_KEY = "cobalto:last";
 const THREADED_KEY = "cobalto:threaded";
+const SORT_KEY = "cobalto:sort";
+const FOCUSED_KEY = "cobalto:focused";
 
 function readThreaded(): boolean {
   try {
@@ -62,6 +85,22 @@ function readThreaded(): boolean {
     return true;
   }
 }
+
+function readPref<T>(key: string, fallback: T): T {
+  try {
+    return JSON.parse(localStorage.getItem(key) ?? "null") ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writePref(key: string, value: unknown) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {}
+}
+
+const single = (m: Envelope): Thread => ({ id: m.uid, messages: [m], latest: m, unread: m.seen ? 0 : 1, flagged: m.flagged, hasAttachments: m.hasAttachments });
 
 class MailState {
   ready = $state(false);
@@ -97,6 +136,24 @@ class MailState {
   view = $state<"mail" | "calendar">("mail");
 
   toasts = $state<Toast[]>([]);
+  /** Menu aperto (contestuale o della barra dei comandi): uno alla volta */
+  menu = $state<{ items: MenuItem[]; x: number; y: number; flipY?: number } | null>(null);
+  confirm = $state<Confirm | null>(null);
+
+  /** Righe selezionate con ⌘/Maiusc o con le caselle (uid del messaggio più recente di ciascuna) */
+  multi = $state<number[]>([]);
+  /** Caselle di selezione sempre visibili */
+  selectMode = $state(false);
+  private anchor: number | null = null;
+
+  filter = $state<ListFilter>("all");
+  filterResults = $state<Envelope[] | null>(null);
+  filtering = $state(false);
+  private filterToken = 0;
+  sort = $state<{ by: SortBy; desc: boolean }>(readPref(SORT_KEY, { by: "date", desc: true }));
+  /** Posta evidenziata: schede Evidenziata/Altra nella Posta in arrivo */
+  focusedOn = $state<boolean>(readPref(FOCUSED_KEY, true));
+  inboxTab = $state<"focused" | "other">("focused");
 
   aiLabel = $derived(providerLabel(this.settings?.settings));
   aiReady = $derived.by(() => {
@@ -108,15 +165,18 @@ class MailState {
   account = $derived(this.accounts.find((a) => a.id === this.accountId) ?? null);
   currentFolders = $derived(this.accountId ? (this.folders[this.accountId] ?? []) : []);
   currentFolder = $derived(this.currentFolders.find((f) => f.path === this.folder) ?? null);
-  visible = $derived(this.searchResults ?? this.messages);
+  visible = $derived(this.searchResults ?? this.filterResults ?? this.messages);
+  showsTabs = $derived(
+    this.focusedOn && !this.searchResults && (this.currentFolder ? this.currentFolder.role === "inbox" : this.folder.toUpperCase() === "INBOX"),
+  );
   /** Lista per conversazioni (si può spegnere dalle impostazioni) */
   threaded = $state(readThreaded());
   /** Righe della lista: conversazioni, oppure un messaggio per riga */
-  rows = $derived<Thread[]>(
-    this.threaded
-      ? buildThreads(this.visible)
-      : this.visible.map((m) => ({ id: m.uid, messages: [m], latest: m, unread: m.seen ? 0 : 1, flagged: m.flagged, hasAttachments: m.hasAttachments })),
-  );
+  rows = $derived.by<Thread[]>(() => {
+    let list = this.visible;
+    if (this.showsTabs) list = list.filter((m) => this.isOther(m) === (this.inboxTab === "other"));
+    return this.sorted(this.threaded ? buildThreads(list) : list.map(single));
+  });
   selectedThread = $derived(this.rows.find((t) => t.messages.some((m) => m.uid === this.selectedUid)) ?? null);
 
   /** UID appena arrivati o ripristinati: solo loro entrano in lista con l'animazione */
@@ -169,7 +229,7 @@ class MailState {
 
   async init() {
     try {
-      const [accounts, settings] = await Promise.all([api.accounts(), api.settings()]);
+      const [accounts, settings] = await Promise.all([api.accounts(), api.settings(), local.load().catch(() => {})]);
       this.accounts = accounts;
       this.settings = settings;
       let last: { accountId?: string; folder?: string } = {};
@@ -193,6 +253,13 @@ class MailState {
     setInterval(() => this.backgroundSync(), 90_000);
     this.checkInboxes();
     setInterval(() => this.checkInboxes(), 60_000);
+    // Invii programmati e messaggi posticipati: anche quelli scaduti ad app chiusa partono ora
+    for (const item of local.outbox) this.armOutbox(item.at);
+    this.wakeSnoozed();
+    setInterval(() => {
+      this.flushOutbox();
+      this.wakeSnoozed();
+    }, 60_000);
     // Prossime riunioni: avvisi e contesto dell'assistente anche senza aprire il calendario
     cal.start();
     // Tornando sull'app si ricontrolla subito: badge e notifiche non restano indietro
@@ -239,8 +306,10 @@ class MailState {
           this.unseenByAccount[acc.id] = res.unseen;
           if (inbox) inbox.unseen = res.unseen;
         }
-        if (known !== undefined && res.new.length) {
-          await this.notify(acc, res.new);
+        const moved = this.applyRules(acc.id, inboxPath, res.new);
+        const arrived = res.new.filter((m) => !moved.has(m.uid));
+        if (known !== undefined && arrived.length) {
+          await this.notify(acc, arrived);
           if (acc.id === this.accountId && this.currentFolder?.role === "inbox") this.backgroundSync();
         }
       } catch {
@@ -335,8 +404,10 @@ class MailState {
     if (id === this.accountId) return;
     this.accountId = id;
     this.folder = "INBOX";
+    this.inboxTab = "focused";
     this.clearSelection();
     this.clearSearch();
+    this.resetFilter();
     this.loadFolder();
     if (!this.folders[id]) this.loadFolders(id);
   }
@@ -345,10 +416,12 @@ class MailState {
     this.folder = path;
     this.clearSelection();
     this.clearSearch();
+    this.resetFilter();
     this.loadFolder();
   }
 
   clearSelection() {
+    this.multi = [];
     this.selectedUid = null;
     this.message = null;
     this.messageError = null;
@@ -377,6 +450,10 @@ class MailState {
     try {
       const page = await api.list(accountId, folder, 0);
       if (token !== this.loadToken) return;
+      if (this.folders[accountId]?.find((f) => f.path === folder)?.role === "inbox") {
+        const moved = this.applyRules(accountId, folder, page.messages);
+        page.messages = page.messages.filter((m) => !moved.has(m.uid));
+      }
       this.learnFrom(accountId, page.messages);
       this.messages = this.overlay(accountId, folder, page.messages);
       this.total = page.total;
@@ -392,7 +469,7 @@ class MailState {
   }
 
   async loadMore() {
-    if (!this.accountId || !this.hasMore || this.listLoading || this.searchResults) return;
+    if (!this.accountId || !this.hasMore || this.listLoading || this.searchResults || this.filterResults) return;
     const token = this.loadToken;
     this.listLoading = true;
     try {
@@ -415,7 +492,7 @@ class MailState {
   }
 
   private async backgroundSync() {
-    if (!this.accountId || this.syncing || document.hidden || this.searchResults) return;
+    if (!this.accountId || this.syncing || document.hidden || this.searchResults || this.filterResults) return;
     const accountId = this.accountId;
     const folder = this.folder;
     const token = this.loadToken;
@@ -443,6 +520,7 @@ class MailState {
   searchLocal(q: string) {
     this.query = q;
     if (!q.trim()) return this.clearSearch();
+    this.resetFilter();
     this.searchResults = matchLocal(this.messages, q);
   }
 
@@ -527,7 +605,10 @@ class MailState {
     if (!rows.length) return;
     const i = rows.findIndex((t) => t.messages.some((m) => m.uid === this.selectedUid));
     const next = i < 0 ? 0 : Math.min(rows.length - 1, Math.max(0, i + delta));
-    if (next !== i) this.open(rows[next].latest.uid);
+    if (next === i) return;
+    this.multi = [];
+    this.anchor = rows[next].latest.uid;
+    this.open(rows[next].latest.uid);
   }
 
   /** I messaggi su cui agisce un comando: tutta la conversazione, se la lista è per conversazioni. */
@@ -535,6 +616,171 @@ class MailState {
     if (uid == null) return [];
     const t = this.rows.find((r) => r.messages.some((m) => m.uid === uid));
     return t ? t.messages.map((m) => m.uid) : [uid];
+  }
+
+  // ---------- Selezione (come Outlook: clic, ⌘-clic, Maiusc-clic, caselle) ----------
+
+  private find(uid: number): Envelope | undefined {
+    return this.visible.find((m) => m.uid === uid);
+  }
+
+  private envs(uids: number[]): Envelope[] {
+    return uids.map((u) => this.find(u)).filter((m): m is Envelope => !!m);
+  }
+
+  isSelected(t: Thread): boolean {
+    return this.multi.length ? this.multi.includes(t.latest.uid) : t.messages.some((m) => m.uid === this.selectedUid);
+  }
+
+  /** Righe su cui agisce un comando: quelle spuntate, altrimenti quella aperta. */
+  private heads(): number[] {
+    if (this.multi.length) return this.multi;
+    return this.selectedUid == null ? [] : [this.selectedUid];
+  }
+
+  /** Tutti i messaggi coinvolti, conversazioni intere comprese. */
+  selectionUids(): number[] {
+    return [...new Set(this.heads().flatMap((u) => this.targetUids(u)))];
+  }
+
+  /** I messaggi trascinati: la selezione se la riga ne fa parte, altrimenti la sola riga. */
+  dragUids(t: Thread): number[] {
+    return this.isSelected(t) ? this.selectionUids() : t.messages.map((m) => m.uid);
+  }
+
+  private targets(uid?: number | null): number[] {
+    return uid != null ? this.targetUids(uid) : this.selectionUids();
+  }
+
+  /** Messaggi di riferimento per contrassegni, categorie e "in alto": uno per riga. */
+  private headEnvs(uid?: number | null): Envelope[] {
+    return this.envs(uid != null ? [uid] : this.heads());
+  }
+
+  click(t: Thread, e: MouseEvent) {
+    const id = t.latest.uid;
+    if (e.shiftKey && this.anchor != null) {
+      const ids = this.rows.map((r) => r.latest.uid);
+      const a = ids.indexOf(this.anchor);
+      const b = ids.indexOf(id);
+      if (a >= 0 && b >= 0) {
+        this.multi = ids.slice(Math.min(a, b), Math.max(a, b) + 1);
+        return;
+      }
+    }
+    if (e.metaKey || e.ctrlKey || this.selectMode) return this.check(id);
+    this.multi = [];
+    this.anchor = id;
+    this.open(id);
+  }
+
+  /** Casella di una riga (o ⌘-clic): la aggiunge o la toglie dalla selezione. */
+  check(id: number) {
+    const start = this.multi.length ? this.multi : this.selectMode ? [] : this.heads().map((u) => this.rows.find((t) => t.messages.some((m) => m.uid === u))?.latest.uid ?? u);
+    const next = start.includes(id) ? start.filter((u) => u !== id) : [...start, id];
+    this.anchor = id;
+    if (!next.length) return this.clearSelection();
+    if (next.length === 1 && !this.selectMode) {
+      this.multi = [];
+      this.open(next[0]);
+      return;
+    }
+    this.multi = next;
+    if (next.length === 1) this.open(next[0]);
+  }
+
+  selectAll() {
+    this.multi = this.rows.map((t) => t.latest.uid);
+  }
+
+  // ---------- Ordinamento, filtri, Posta evidenziata ----------
+
+  tagOf(m: Envelope): Tag | undefined {
+    return this.accountId ? local.tag(local.key(this.accountId, this.folder, m)) : undefined;
+  }
+
+  /** Categorie, "in alto" e scadenza di una riga (di tutta la conversazione). */
+  rowTag(t: Thread): { cats: number[]; pin: boolean; due: number | null | undefined; done: boolean } {
+    const tags = t.messages.map((m) => this.tagOf(m)).filter((x): x is Tag => !!x);
+    return {
+      cats: [...new Set(tags.flatMap((x) => x.cats ?? []))].sort(),
+      pin: tags.some((x) => x.pin),
+      due: t.flagged ? tags.find((x) => x.due !== undefined)?.due : undefined,
+      done: !t.flagged && tags.some((x) => x.done),
+    };
+  }
+
+  isOther(m: Envelope): boolean {
+    const rule = local.rule(m.from.email);
+    return rule === "other" || (rule !== "focused" && !!m.bulk);
+  }
+
+  private sorted(rows: Thread[]): Thread[] {
+    const { by, desc } = this.sort;
+    const key = (t: Thread): string | number =>
+      by === "from"
+        ? displayName(t.latest.from).toLowerCase()
+        : by === "subject"
+          ? baseSubject(t.latest.subject)
+          : by === "size"
+            ? t.messages.reduce((n, m) => n + m.size, 0)
+            : t.latest.date;
+    const pinned = new Set(rows.filter((t) => t.messages.some((m) => this.tagOf(m)?.pin)).map((t) => t.id));
+    return [...rows].sort((a, b) => {
+      const p = Number(pinned.has(b.id)) - Number(pinned.has(a.id));
+      if (p) return p;
+      const ka = key(a);
+      const kb = key(b);
+      return (ka < kb ? -1 : ka > kb ? 1 : 0) * (desc ? -1 : 1) || b.latest.date - a.latest.date;
+    });
+  }
+
+  setSort(by: SortBy, desc = by === "date" || by === "size") {
+    this.sort = { by, desc };
+    writePref(SORT_KEY, this.sort);
+  }
+
+  setFocused(on: boolean) {
+    this.focusedOn = on;
+    this.inboxTab = "focused";
+    writePref(FOCUSED_KEY, on);
+  }
+
+  private resetFilter() {
+    this.filterToken++;
+    this.filter = "all";
+    this.filterResults = null;
+    this.filtering = false;
+  }
+
+  /** Filtro della lista: subito sui messaggi caricati, poi su tutta la cartella dal server. */
+  async setFilter(f: ListFilter) {
+    this.clearSearch();
+    this.resetFilter();
+    this.multi = [];
+    this.filter = f;
+    const accountId = this.accountId;
+    if (f === "all" || !accountId) return;
+    const token = this.filterToken;
+    const folder = this.folder;
+    const me = this.account?.email.toLowerCase() ?? "";
+    const pred = (m: Envelope) =>
+      f === "unread" ? !m.seen : f === "flagged" ? m.flagged : f === "attachments" ? m.hasAttachments : m.to.some((a) => a.email.toLowerCase() === me);
+    this.filterResults = this.messages.filter(pred);
+    this.filtering = true;
+    try {
+      const remote = await api.filter(accountId, folder, f);
+      if (token !== this.filterToken) return;
+      // I messaggi già in lista restano gli stessi oggetti: letture e contrassegni valgono ovunque
+      const mine = this.messages.filter(pred);
+      const known = new Set(mine.map((m) => m.uid));
+      const merged = [...mine, ...this.overlay(accountId, folder, remote).filter((m) => !known.has(m.uid))];
+      this.filterResults = merged.sort((a, b) => b.date - a.date);
+    } catch (e) {
+      if (token === this.filterToken) this.toast(errorText(e), "error");
+    } finally {
+      if (token === this.filterToken) this.filtering = false;
+    }
   }
 
   setThreaded(on: boolean) {
@@ -555,27 +801,72 @@ class MailState {
 
   // ---------- Azioni ----------
 
-  async toggleFlag(uid = this.selectedUid) {
-    const env = this.visible.find((m) => m.uid === uid);
-    if (!env || !this.accountId) return;
-    env.flagged = !env.flagged;
-    if (this.message?.uid === uid) this.message.flagged = env.flagged;
+  private async flagEnvs(envs: Envelope[], on: boolean) {
+    const changed = envs.filter((e) => e.flagged !== on);
+    if (!changed.length || !this.accountId) return;
+    for (const e of changed) e.flagged = on;
+    if (this.message && changed.some((e) => e.uid === this.message!.uid)) this.message.flagged = on;
     try {
-      await api.flag(this.accountId, this.folder, [env.uid], "flagged", env.flagged);
+      await api.flag(this.accountId, this.folder, changed.map((e) => e.uid), "flagged", on);
     } catch (e) {
-      env.flagged = !env.flagged;
+      for (const c of changed) c.flagged = !on;
+      if (this.message && changed.some((c) => c.uid === this.message!.uid)) this.message.flagged = !on;
       this.toast(errorText(e), "error");
     }
   }
 
-  async toggleSeen(uid = this.selectedUid) {
-    const envs = this.targetUids(uid)
-      .map((u) => this.visible.find((m) => m.uid === u))
-      .filter((m): m is Envelope => !!m);
+  private retag(envs: Envelope[], patch: (t: Tag | undefined) => Partial<Tag>) {
+    if (!this.accountId) return;
+    for (const e of envs) {
+      const key = local.key(this.accountId, this.folder, e);
+      local.setTag(key, patch(local.tag(key)));
+    }
+  }
+
+  async toggleFlag(uid?: number | null) {
+    const envs = this.headEnvs(uid);
+    const on = !envs.every((e) => e.flagged);
+    this.retag(envs, () => ({ due: on ? null : undefined, done: false }));
+    await this.flagEnvs(envs, on);
+  }
+
+  /** Contrassegno con scadenza (Oggi, Domani…): null = senza data. */
+  async setFlag(due: number | null) {
+    const envs = this.headEnvs();
+    this.retag(envs, () => ({ due, done: false }));
+    await this.flagEnvs(envs, true);
+  }
+
+  /** Toglie il contrassegno; "completato" lascia la spunta verde come in Outlook. */
+  async clearFlag(done: boolean) {
+    const envs = this.headEnvs();
+    this.retag(envs, () => ({ due: undefined, done }));
+    await this.flagEnvs(envs, false);
+  }
+
+  toggleCategory(i: number) {
+    const envs = this.headEnvs();
+    const all = envs.every((e) => this.tagOf(e)?.cats?.includes(i));
+    this.retag(envs, (t) => ({ cats: all ? (t?.cats ?? []).filter((c) => c !== i) : [...new Set([...(t?.cats ?? []), i])].sort() }));
+  }
+
+  clearCategories() {
+    this.retag(this.headEnvs(), () => ({ cats: [] }));
+  }
+
+  togglePin(uid?: number | null) {
+    const envs = this.headEnvs(uid);
+    const on = !envs.every((e) => this.tagOf(e)?.pin);
+    this.retag(envs, () => ({ pin: on }));
+  }
+
+  async toggleSeen(uid?: number | null) {
+    const many = uid == null && this.multi.length > 1;
+    const envs = this.envs(this.targets(uid));
     if (!envs.length || !this.accountId) return;
-    // Se c'è qualcosa da leggere si segna tutto letto; altrimenti solo l'ultimo torna da leggere
+    // Se c'è qualcosa da leggere si segna tutto letto; altrimenti torna da leggere (l'ultimo della conversazione)
     const value = envs.some((e) => !e.seen);
-    const changed = value ? envs.filter((e) => !e.seen) : [envs[envs.length - 1]];
+    const changed = value ? envs.filter((e) => !e.seen) : many ? envs : [envs[envs.length - 1]];
     for (const e of changed) {
       e.seen = value;
       this.touch(this.accountId, this.folder, e.uid, { seen: value });
@@ -591,25 +882,26 @@ class MailState {
     }
   }
 
-  archive(uid = this.selectedUid) {
+  archive(uid?: number | null) {
     const dest = this.folderByRole("archive") ?? this.folderByRole("all");
     if (!dest) return this.toast("Nessuna cartella Archivio su questo account", "error");
     if (this.folder === dest.path) return;
-    this.removeWithUndo(this.targetUids(uid), "Archiviato", (acc, folder, uids) => api.move(acc, folder, uids, dest.path));
+    this.removeWithUndo(this.targets(uid), "Archiviato", (acc, folder, uids) => api.move(acc, folder, uids, dest.path));
   }
 
-  trash(uid = this.selectedUid) {
+  trash(uid?: number | null) {
     const trash = this.folderByRole("trash");
     if (!trash || this.folder === trash.path) {
-      this.removeWithUndo(this.targetUids(uid), "Eliminato definitivamente", (acc, folder, uids) => api.deleteForever(acc, folder, uids));
+      this.removeWithUndo(this.targets(uid), "Eliminato definitivamente", (acc, folder, uids) => api.deleteForever(acc, folder, uids));
     } else {
-      this.removeWithUndo(this.targetUids(uid), "Spostato nel cestino", (acc, folder, uids) => api.move(acc, folder, uids, trash.path));
+      this.removeWithUndo(this.targets(uid), "Spostato nel cestino", (acc, folder, uids) => api.move(acc, folder, uids, trash.path));
     }
   }
 
-  moveTo(path: string, uid = this.selectedUid) {
+  moveTo(path: string, uids: number[] = this.selectionUids()) {
+    if (path === this.folder) return;
     const f = this.currentFolders.find((x) => x.path === path);
-    this.removeWithUndo(this.targetUids(uid), `Spostato in ${f?.name ?? path}`, (acc, folder, uids) => api.move(acc, folder, uids, path));
+    this.removeWithUndo(uids, `Spostato in ${f?.name ?? path}`, (acc, folder, list) => api.move(acc, folder, list, path));
   }
 
   /**
@@ -620,21 +912,24 @@ class MailState {
     uids: number[],
     label: string,
     op: (accountId: string, folder: string, uids: number[]) => Promise<void>,
+    onUndo?: () => void,
   ) {
     if (!uids.length || !this.accountId) return;
     const accountId = this.accountId;
     const folder = this.folder;
-    const list = this.searchResults ?? this.messages;
+    const list = this.searchResults ?? this.filterResults ?? this.messages;
     const index = list.findIndex((m) => uids.includes(m.uid));
     if (index < 0) return;
+    const wasMulti = this.multi.length > 0;
+    this.multi = [];
     const removed = list.filter((m) => uids.includes(m.uid));
     for (const env of removed) list.splice(list.indexOf(env), 1);
-    if (this.searchResults) this.messages = this.messages.filter((m) => !uids.includes(m.uid));
+    if (list !== this.messages) this.messages = this.messages.filter((m) => !uids.includes(m.uid));
     const unseen = removed.filter((e) => !e.seen).length;
     if (unseen) this.bumpUnseen(-unseen);
     for (const u of uids) this.touch(accountId, folder, u, { removed: true });
 
-    if (this.selectedUid != null && uids.includes(this.selectedUid)) {
+    if (wasMulti || (this.selectedUid != null && uids.includes(this.selectedUid))) {
       const next = list[index] ?? list[index - 1];
       if (next) this.open(next.uid);
       else this.clearSelection();
@@ -657,12 +952,13 @@ class MailState {
       label: "Annulla",
       run: () => {
         clearTimeout(timer);
+        onUndo?.();
         for (const u of uids) {
           this.pending.delete(u);
           this.touch(accountId, folder, u, { removed: false });
         }
         if (this.accountId !== accountId || this.folder !== folder) return;
-        const target = this.searchResults ?? this.messages;
+        const target = this.searchResults ?? this.filterResults ?? this.messages;
         for (const env of removed) this.fresh.add(env.uid);
         target.splice(Math.min(index, target.length), 0, ...removed);
         if (unseen) this.bumpUnseen(unseen);
@@ -682,6 +978,204 @@ class MailState {
     } catch (e) {
       this.toast(errorText(e), "error");
     }
+  }
+
+  /** Rispondi/Inoltra dalla barra o dal clic destro, anche se il messaggio si sta ancora aprendo. */
+  async reply(mode: "reply" | "replyAll" | "forward") {
+    const uid = this.selectedUid;
+    if (this.multi.length > 1 || uid == null || !this.accountId) return;
+    const m = this.message?.uid === uid ? this.message : await api.message(this.accountId, this.folder, uid).catch(() => null);
+    if (m) this.startCompose(mode, m);
+  }
+
+  async saveEml() {
+    const uid = this.selectedUid;
+    if (!this.accountId || uid == null) return;
+    try {
+      const path = await api.saveEml(this.accountId, this.folder, uid, this.find(uid)?.subject || "messaggio");
+      this.toast("Salvato in Download", "info", { label: "Mostra", run: () => revealItemInDir(path) });
+    } catch (e) {
+      this.toast(errorText(e), "error");
+    }
+  }
+
+  print() {
+    if (this.message) api.print().catch((e) => this.toast(errorText(e), "error"));
+  }
+
+  openMenu(items: MenuItem[], x: number, y: number, flipY?: number) {
+    this.menu = { items, x, y, flipY };
+  }
+
+  /** Menu sotto un pulsante (o sopra, se sotto non c'è posto). */
+  menuAt(e: MouseEvent, items: MenuItem[]) {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    this.openMenu(items, r.left, r.bottom + 4, r.top - 4);
+  }
+
+  /** Segna come letti tutti i messaggi di una cartella, anche quelli non caricati. */
+  async markAllRead(path = this.folder) {
+    const accountId = this.accountId;
+    if (!accountId) return;
+    const f = this.currentFolders.find((x) => x.path === path);
+    if (path === this.folder) {
+      for (const m of this.messages) {
+        if (m.seen) continue;
+        m.seen = true;
+        this.touch(accountId, path, m.uid, { seen: true });
+      }
+    }
+    this.touchedFolders.set(`${accountId}|${path}`, Date.now());
+    if (f) f.unseen = 0;
+    if (f?.role === "inbox") this.unseenByAccount[accountId] = 0;
+    try {
+      await api.markAllRead(accountId, path);
+      this.syncUnseen(accountId, path);
+    } catch (e) {
+      this.toast(errorText(e), "error");
+      this.loadFolders(accountId);
+    }
+  }
+
+  // ---------- Posticipa, Pulisci, Blocca, Altra ----------
+
+  /** Il messaggio sparisce e torna nella cartella, da leggere, all'ora scelta (serve Cobalto aperto). */
+  async snooze(until: number) {
+    const accountId = this.accountId;
+    if (!accountId) return;
+    const folder = this.folder;
+    const uids = this.selectionUids();
+    const envs = this.envs(uids).filter((m) => m.messageId);
+    if (!envs.length) return this.toast("Questo messaggio non si può posticipare", "error");
+    let dest: string;
+    try {
+      dest = await api.ensureFolder(accountId, SNOOZE_FOLDER);
+    } catch (e) {
+      return this.toast(errorText(e), "error");
+    }
+    if (dest === folder) return;
+    if (!this.currentFolders.some((f) => f.path === dest)) this.loadFolders(accountId);
+    const items: Snoozed[] = envs.map((m) => ({ accountId, messageId: m.messageId!, folder, from: dest, until, subject: m.subject }));
+    local.snoozed.push(...items);
+    local.save("snoozed");
+    const ids = new Set(items.map((i) => i.messageId));
+    this.removeWithUndo(uids, `Posticipato a ${when(until)}`, (acc, f, list) => api.move(acc, f, list, dest), () => {
+      local.snoozed = local.snoozed.filter((s) => !(s.accountId === accountId && ids.has(s.messageId) && s.until === until));
+      local.save("snoozed");
+    });
+  }
+
+  private waking = false;
+
+  private async wakeSnoozed() {
+    if (this.waking) return;
+    this.waking = true;
+    try {
+      for (const s of local.snoozed.filter((x) => x.until <= Date.now())) {
+        try {
+          const uid = await api.findMessage(s.accountId, s.from, s.messageId);
+          if (uid != null) {
+            await api.flag(s.accountId, s.from, [uid], "seen", false);
+            await api.move(s.accountId, s.from, [uid], s.folder);
+            this.toast(`Torna da leggere: ${s.subject || "(senza oggetto)"}`);
+          }
+          // Spostato a mano nel frattempo: il promemoria non serve più
+          local.snoozed = local.snoozed.filter((x) => !(x.accountId === s.accountId && x.messageId === s.messageId));
+          local.save("snoozed");
+          if (s.accountId === this.accountId && s.folder === this.folder) this.backgroundSync();
+        } catch {
+          // Rete assente: riprova al prossimo giro
+        }
+      }
+    } finally {
+      this.waking = false;
+    }
+  }
+
+  /** Pulisci: nel cestino tutta la posta del mittente in questa cartella, e volendo anche la futura. */
+  sweep() {
+    const env = this.headEnvs()[0];
+    const accountId = this.accountId;
+    const trash = this.folderByRole("trash");
+    if (!env || !accountId) return;
+    if (!trash || trash.path === this.folder) return this.toast("Nessun cestino su questo account", "error");
+    const folder = this.folder;
+    const sender = env.from.email.toLowerCase();
+    this.confirm = {
+      title: `Pulisci i messaggi di ${displayName(env.from)}`,
+      text: `Tutti i messaggi di ${sender} in questa cartella vanno nel cestino.`,
+      check: "Anche quelli che arriveranno",
+      ok: "Pulisci",
+      run: async (future) => {
+        if (future) local.setRule(sender, "trash");
+        try {
+          const n = await api.sweep(accountId, folder, sender, trash.path);
+          const gone = (m: Envelope) => m.from.email.toLowerCase() === sender;
+          if (this.accountId === accountId && this.folder === folder) {
+            const unseen = this.messages.filter((m) => gone(m) && !m.seen).length;
+            this.messages = this.messages.filter((m) => !gone(m));
+            if (this.searchResults) this.searchResults = this.searchResults.filter((m) => !gone(m));
+            if (this.filterResults) this.filterResults = this.filterResults.filter((m) => !gone(m));
+            if (unseen) this.bumpUnseen(-unseen);
+            if (this.message?.from.email.toLowerCase() === sender) this.clearSelection();
+            this.multi = [];
+          }
+          this.syncUnseen(accountId, folder);
+          this.toast(n === 1 ? "1 messaggio nel cestino" : `${n} messaggi nel cestino`);
+        } catch (e) {
+          this.toast(errorText(e), "error");
+        }
+      },
+    };
+  }
+
+  private selectedSenders(): string[] {
+    return [...new Set(this.headEnvs().map((m) => m.from.email.toLowerCase()).filter(Boolean))];
+  }
+
+  /** Blocca: il messaggio va in Posta indesiderata e così quelli futuri dello stesso mittente. */
+  blockSender() {
+    const senders = this.selectedSenders();
+    if (!senders.length) return;
+    for (const s of senders) local.setRule(s, "junk");
+    const dest = this.folderByRole("junk") ?? this.folderByRole("trash");
+    const label = senders.length === 1 ? `${senders[0]} bloccato` : `${senders.length} mittenti bloccati`;
+    if (!dest || dest.path === this.folder) return this.toast(label);
+    this.removeWithUndo(this.selectionUids(), label, (acc, f, list) => api.move(acc, f, list, dest.path), () => {
+      for (const s of senders) local.setRule(s, null);
+    });
+  }
+
+  reportJunk() {
+    const junk = this.folderByRole("junk");
+    if (!junk) return this.toast("Nessuna cartella Posta indesiderata su questo account", "error");
+    this.moveTo(junk.path);
+  }
+
+  /** Posta evidenziata: d'ora in poi i messaggi di questo mittente vanno nell'altra scheda. */
+  sendTo(tab: "focused" | "other") {
+    const senders = this.selectedSenders();
+    for (const s of senders) local.setRule(s, tab);
+    this.multi = [];
+    this.clearSelection();
+    if (senders.length) this.toast(`${senders.length === 1 ? senders[0] : `${senders.length} mittenti`}: d'ora in poi in ${tab === "other" ? "Altra" : "Evidenziata"}`);
+  }
+
+  /** Regole Pulisci e Blocca sui messaggi appena arrivati in Posta in arrivo; restituisce gli UID spostati. */
+  private applyRules(accountId: string, inbox: string, messages: Envelope[]): Set<number> {
+    const moved = new Set<number>();
+    const folders = this.folders[accountId] ?? [];
+    const byDest = new Map<string, number[]>();
+    for (const m of messages) {
+      const rule = local.rule(m.from.email);
+      if (rule !== "trash" && rule !== "junk") continue;
+      const dest = folders.find((f) => f.role === rule) ?? folders.find((f) => f.role === "trash");
+      if (!dest || dest.path === inbox) continue;
+      byDest.set(dest.path, [...(byDest.get(dest.path) ?? []), m.uid]);
+      moved.add(m.uid);
+    }
+    for (const [dest, uids] of byDest) api.move(accountId, inbox, uids, dest).catch(() => {});
+    return moved;
   }
 
   // ---------- Scrittura ----------
@@ -732,10 +1226,16 @@ class MailState {
       aiIntent: null,
       bodyHtml: "",
       accountId: this.accountId ?? this.accounts[0]?.id ?? "",
+      importance: null,
+      readReceipt: false,
     };
   }
 
-  async send() {
+  /**
+   * Invio come in Outlook: il messaggio entra nella coda d'invio (salvata su disco) e parte
+   * dopo i secondi per annullarlo, oppure all'ora scelta con "Invia più tardi".
+   */
+  send(at?: number) {
     const c = this.compose;
     const acc = this.accounts.find((a) => a.id === c?.accountId) ?? this.account;
     if (!c || !acc) return;
@@ -766,36 +1266,99 @@ class MailState {
           `<blockquote style="margin:8px 0 0;padding-left:12px;border-left:2px solid #c9d6f5">${c.quoted.html}</blockquote>`
         : "") +
       `</div>`;
+    const draft: Draft = {
+      to,
+      cc: split(c.cc),
+      bcc: split(c.bcc),
+      subject: c.subject,
+      text,
+      html,
+      inReplyTo: c.inReplyTo,
+      references: c.references,
+      attachments: c.attachments,
+      forwardOf: c.forwardOf,
+      importance: c.importance,
+      readReceipt: c.readReceipt,
+    };
+    const item: Scheduled = {
+      id: crypto.randomUUID(),
+      accountId: acc.id,
+      at: at ?? Date.now() + UNDO_SEND_MS,
+      draft,
+      sentFolder: this.folders[acc.id]?.find((f) => f.role === "sent")?.path ?? null,
+      compose: $state.snapshot(c),
+      undo: !at,
+    };
+    local.outbox.push(item);
+    local.save("outbox");
+    this.compose = null;
+    this.armOutbox(item.at);
+    const undo = { label: "Annulla", run: () => this.editScheduled(item.id) };
+    if (at) this.toast(`Invio programmato per ${when(at)}`, "info", undo);
+    else this.toast("Invio in corso…", "info", undo, UNDO_SEND_MS);
+  }
 
-    c.sending = true;
-    try {
-      await api.send(
-        acc.id,
-        {
-          to,
-          cc: split(c.cc),
-          bcc: split(c.bcc),
-          subject: c.subject,
-          text,
-          html,
-          inReplyTo: c.inReplyTo,
-          references: c.references,
-          attachments: c.attachments,
-          forwardOf: c.forwardOf,
-        },
-        this.folders[acc.id]?.find((f) => f.role === "sent")?.path ?? null,
-      );
-      // Chi riceve le tue email è il contatto più prezioso da suggerire
-      learn(acc.id, [...to, ...split(c.cc), ...split(c.bcc)].map(parseAddress), 3, acc.email);
-      if ((c.mode === "reply" || c.mode === "replyAll") && c.source) {
-        const env = this.messages.find((m) => m.uid === c.source!.uid);
-        if (env) env.answered = true;
+  /** In coda, da mostrare tra i programmati (non quelli in attesa dei secondi per annullare). */
+  scheduled = $derived(local.outbox.filter((i) => !i.undo));
+
+  /** Toglie un messaggio dalla coda e lo riapre nel composer (Annulla, Modifica). */
+  editScheduled(id: string) {
+    const item = local.outbox.find((i) => i.id === id);
+    if (!item || this.sendingIds.has(id)) return;
+    local.outbox = local.outbox.filter((i) => i.id !== id);
+    local.save("outbox");
+    this.compose = { ...(item.compose as ComposeState), key: Date.now(), sending: false };
+  }
+
+  sendNow(id: string) {
+    const item = local.outbox.find((i) => i.id === id);
+    if (!item) return;
+    item.at = Date.now();
+    delete item.error;
+    local.save("outbox");
+    this.flushOutbox();
+  }
+
+  private armOutbox(at: number) {
+    setTimeout(() => this.flushOutbox(), Math.min(Math.max(0, at - Date.now()) + 50, 2 ** 31 - 1));
+  }
+
+  private sendingIds = new Set<string>();
+
+  private async flushOutbox() {
+    for (const item of local.outbox.filter((i) => i.at <= Date.now() && !i.error && !this.sendingIds.has(i.id))) {
+      this.sendingIds.add(item.id);
+      try {
+        await api.send(item.accountId, item.draft, item.sentFolder);
+        local.outbox = local.outbox.filter((i) => i.id !== item.id);
+        local.save("outbox");
+        this.afterSent(item);
+        this.toast(item.undo ? "Messaggio inviato" : `Inviato: ${item.draft.subject || "(senza oggetto)"}`);
+      } catch (e) {
+        if (item.undo) {
+          // Come prima: l'invio non è partito e il messaggio torna nel composer
+          local.outbox = local.outbox.filter((i) => i.id !== item.id);
+          if (!this.compose) this.compose = { ...(item.compose as ComposeState), key: Date.now(), sending: false };
+        } else {
+          item.error = errorText(e);
+        }
+        local.save("outbox");
+        this.toast(errorText(e), "error");
+      } finally {
+        this.sendingIds.delete(item.id);
       }
-      this.compose = null;
-      this.toast("Messaggio inviato");
-    } catch (e) {
-      c.sending = false;
-      this.toast(errorText(e), "error");
+    }
+  }
+
+  private afterSent(item: Scheduled) {
+    const d = item.draft;
+    const acc = this.accounts.find((a) => a.id === item.accountId);
+    // Chi riceve le tue email è il contatto più prezioso da suggerire
+    learn(item.accountId, [...d.to, ...d.cc, ...d.bcc].map(parseAddress), 3, acc?.email);
+    const c = item.compose as ComposeState;
+    if ((c.mode === "reply" || c.mode === "replyAll") && c.source) {
+      const env = this.messages.find((m) => m.uid === c.source!.uid);
+      if (env) env.answered = true;
     }
   }
 
@@ -833,10 +1396,10 @@ class MailState {
 
   // ---------- Notifiche ----------
 
-  toast(text: string, kind: Toast["kind"] = "info", action?: Toast["action"]) {
+  toast(text: string, kind: Toast["kind"] = "info", action?: Toast["action"], ms?: number) {
     const id = ++this.toastId;
     this.toasts.push({ id, text, kind, action });
-    setTimeout(() => this.dismiss(id), kind === "error" ? 7000 : action ? 5000 : 3000);
+    setTimeout(() => this.dismiss(id), ms ?? (kind === "error" ? 7000 : action ? 5000 : 3000));
   }
 
   dismiss(id: number) {

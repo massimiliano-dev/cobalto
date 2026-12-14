@@ -124,6 +124,9 @@ let messages = rows.map(([p, subject, preview, ago, seen, answered, att], i) => 
   size: 20000,
   messageId: `m${500 - i}@demo`,
   parents: [] as string[],
+  // Priorità alta e posta automatica (va in "Altra")
+  important: i === 0,
+  bulk: [3, 5, 11].includes(i),
 }));
 
 // Una conversazione: proposta di Marco (ieri) → mia risposta (in Inviata) → sua conferma (oggi)
@@ -290,6 +293,36 @@ export function installPreview() {
         }
         case "oauth_available":
           return ["microsoft", "google"];
+        case "messages_filter": {
+          await wait(400);
+          const me = "mario.rossi@acme.example";
+          const pred: Record<string, (m: (typeof messages)[number]) => boolean> = {
+            unread: (m) => !m.seen,
+            flagged: (m) => m.flagged,
+            attachments: (m) => m.hasAttachments,
+            tome: (m) => m.to.some((t) => t.email === me),
+          };
+          return messages.filter(pred[a.filter] ?? (() => false));
+        }
+        case "folder_mark_read":
+          for (const m of messages) m.seen = true;
+          return null;
+        case "messages_sweep": {
+          const n = messages.filter((m) => m.from.email === a.sender).length;
+          messages = messages.filter((m) => m.from.email !== a.sender);
+          return n;
+        }
+        case "folder_ensure":
+          return a.name;
+        case "message_find":
+          return null;
+        case "message_save_eml":
+          return `/Users/demo/Downloads/${a.name}.eml`;
+        case "local_get":
+          return JSON.parse(localStorage.getItem("preview-local-" + a.name) ?? "null");
+        case "local_set":
+          localStorage.setItem("preview-local-" + a.name, JSON.stringify(a.value));
+          return null;
         default:
           return null;
       }

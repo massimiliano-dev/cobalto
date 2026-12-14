@@ -388,6 +388,56 @@ async fn message_move(app: State<'_, App>, account_id: String, folder: String, u
     Ok(())
 }
 
+/// Filtri della lista cercati sul server: unread | flagged | attachments | tome.
+#[tauri::command]
+async fn messages_filter(app: State<'_, App>, account_id: String, folder: String, filter: String) -> Result<Vec<imap::Envelope>> {
+    let acc = app.store.account(&account_id)?;
+    with_imap!(app, acc, "search", |s| imap::filter(s, &acc, &folder, &filter).await)
+}
+
+#[tauri::command]
+async fn folder_mark_read(app: State<'_, App>, account_id: String, folder: String) -> Result<()> {
+    let acc = app.store.account(&account_id)?;
+    with_imap!(app, acc, "ui", |s| imap::mark_all_seen(s, &folder).await)?;
+    if let Some(mut page) = app.store.read_cache::<MessagePage>(&account_id, &folder) {
+        page.messages.iter_mut().for_each(|m| m.seen = true);
+        app.store.write_cache(&account_id, &folder, &page);
+    }
+    Ok(())
+}
+
+/// Pulisci: tutti i messaggi di un mittente nella cartella vanno in `dest`. Restituisce quanti.
+#[tauri::command]
+async fn messages_sweep(app: State<'_, App>, account_id: String, folder: String, sender: String, dest: String) -> Result<u32> {
+    let acc = app.store.account(&account_id)?;
+    let uids = with_imap!(app, acc, "ui", |s| imap::sweep(s, &folder, &sender, &dest).await)?;
+    drop_from_cache(&app, &account_id, &folder, &uids);
+    Ok(uids.len() as u32)
+}
+
+/// Cartella di primo livello (es. per i messaggi posticipati), creata se manca.
+#[tauri::command]
+async fn folder_ensure(app: State<'_, App>, account_id: String, name: String) -> Result<String> {
+    let acc = app.store.account(&account_id)?;
+    with_imap!(app, acc, "ui", |s| imap::ensure_folder(s, &name).await)
+}
+
+#[tauri::command]
+async fn message_find(app: State<'_, App>, account_id: String, folder: String, message_id: String) -> Result<Option<u32>> {
+    let acc = app.store.account(&account_id)?;
+    with_imap!(app, acc, "ui", |s| imap::find_uid(s, &folder, &message_id).await)
+}
+
+#[tauri::command]
+fn local_get(app: State<'_, App>, name: String) -> Result<serde_json::Value> {
+    app.store.local_get(&name)
+}
+
+#[tauri::command]
+fn local_set(app: State<'_, App>, name: String, value: serde_json::Value) -> Result<()> {
+    app.store.local_set(&name, &value)
+}
+
 fn drop_from_cache(app: &App, account_id: &str, folder: &str, uids: &[u32]) {
     if let Some(mut page) = app.store.read_cache::<MessagePage>(account_id, folder) {
         page.messages.retain(|m| !uids.contains(&m.uid));
@@ -408,6 +458,24 @@ async fn message_delete_forever(app: State<'_, App>, account_id: String, folder:
 async fn attachment_save(handle: AppHandle, app: State<'_, App>, account_id: String, folder: String, uid: u32, index: usize) -> Result<String> {
     let acc = app.store.account(&account_id)?;
     let (name, bytes) = imap::attachment(&raw_message(&app, &acc, &folder, uid).await?, index)?;
+    save_download(&handle, &name, &bytes).await
+}
+
+/// Salva il messaggio intero come file .eml in Download.
+#[tauri::command]
+async fn message_save_eml(handle: AppHandle, app: State<'_, App>, account_id: String, folder: String, uid: u32, name: String) -> Result<String> {
+    let acc = app.store.account(&account_id)?;
+    let raw = raw_message(&app, &acc, &folder, uid).await?;
+    let base: String = name.chars().filter(|c| !c.is_control()).take(80).collect();
+    let base = match base.trim() {
+        "" => "messaggio",
+        b => b,
+    };
+    save_download(&handle, &format!("{base}.eml"), &raw).await
+}
+
+/// Scrive in Download senza sovrascrivere ("nome (1).ext"…) e restituisce il percorso.
+async fn save_download(handle: &AppHandle, name: &str, bytes: &[u8]) -> Result<String> {
     let dir = handle
         .path()
         .download_dir()
@@ -427,6 +495,12 @@ async fn attachment_save(handle: AppHandle, app: State<'_, App>, account_id: Str
     }
     tokio::fs::write(&target, bytes).await?;
     Ok(target.to_string_lossy().into_owned())
+}
+
+/// Stampa la finestra (su macOS window.print() della webview non funziona).
+#[tauri::command]
+fn print_page(window: tauri::WebviewWindow) -> Result<()> {
+    window.print().map_err(|e| AppError::msg(format!("Stampa non riuscita: {e}")))
 }
 
 #[tauri::command]
@@ -725,6 +799,15 @@ pub fn run() {
             message_delete_forever,
             attachment_save,
             mail_send,
+            messages_filter,
+            folder_mark_read,
+            messages_sweep,
+            folder_ensure,
+            message_find,
+            message_save_eml,
+            print_page,
+            local_get,
+            local_set,
             settings_get,
             settings_save,
             ai_key_set,

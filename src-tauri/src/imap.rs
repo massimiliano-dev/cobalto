@@ -24,7 +24,7 @@ type ImapSession = async_imap::Session<TlsStream<TcpStream>>;
 
 // Solo le intestazioni che servono alla lista: su Microsoft 365 l'intestazione intera
 // (Received, ARC, X-MS-…) supera spesso i 10 KB per messaggio
-const LIST_ITEMS: &str = "(UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES MIME-VERSION CONTENT-TYPE CONTENT-TRANSFER-ENCODING)] BODY.PEEK[TEXT]<0.4096>)";
+const LIST_ITEMS: &str = "(UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES MIME-VERSION CONTENT-TYPE CONTENT-TRANSFER-ENCODING IMPORTANCE X-PRIORITY PRIORITY LIST-ID LIST-UNSUBSCRIBE PRECEDENCE AUTO-SUBMITTED)] BODY.PEEK[TEXT]<0.4096>)";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -53,6 +53,12 @@ pub struct Envelope {
     /// In-Reply-To + References: i messaggi a cui questo risponde
     #[serde(default)]
     pub parents: Vec<String>,
+    /// Priorità alta
+    #[serde(default)]
+    pub important: bool,
+    /// Posta di massa (newsletter, notifiche automatiche): finisce in "Altra"
+    #[serde(default)]
+    pub bulk: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -421,6 +427,7 @@ fn envelope_from(f: &Fetch) -> Option<Envelope> {
         .map(|d| d.to_timestamp())
         .or_else(|| f.internal_date().map(|d| d.timestamp()))
         .unwrap_or(0);
+    let (important, bulk) = importance_and_bulk(&msg);
     Some(Envelope {
         uid,
         subject: msg.subject().unwrap_or_default().trim().to_string(),
@@ -438,7 +445,22 @@ fn envelope_from(f: &Fetch) -> Option<Envelope> {
         size: f.size.unwrap_or(0),
         message_id: msg.message_id().unwrap_or_default().to_string(),
         parents: parent_ids(&msg),
+        important,
+        bulk,
     })
+}
+
+/// Priorità alta e posta di massa, dalle intestazioni.
+fn importance_and_bulk(msg: &mail_parser::Message) -> (bool, bool) {
+    let h = |name: &'static str| msg.header_raw(name).map(|v| v.trim().to_ascii_lowercase());
+    let important = h("Importance").is_some_and(|v| v == "high")
+        || h("X-Priority").is_some_and(|v| v.starts_with('1') || v.starts_with('2'))
+        || h("Priority").is_some_and(|v| v == "urgent");
+    let bulk = h("List-Id").is_some()
+        || h("List-Unsubscribe").is_some()
+        || h("Precedence").is_some_and(|v| matches!(v.as_str(), "bulk" | "list" | "junk"))
+        || h("Auto-Submitted").is_some_and(|v| v != "no");
+    (important, bulk)
 }
 
 /// Messaggi di un'altra cartella (di solito Inviata) che appartengono alla stessa conversazione:
@@ -488,8 +510,7 @@ pub async fn list(s: &mut ImapSession, folder: &str, page: u32, size: u32) -> Re
 }
 
 pub async fn search(s: &mut ImapSession, acc: &Account, folder: &str, query: &str) -> Result<Vec<Envelope>> {
-    s.select(folder).await?;
-    let q = query.replace('\\', "\\\\").replace('"', "\\\"");
+    let q = escape(query);
     let criteria = if acc.imap_host.contains("gmail") {
         format!("X-GM-RAW \"{q}\"")
     } else if q.is_ascii() {
@@ -497,17 +518,47 @@ pub async fn search(s: &mut ImapSession, acc: &Account, folder: &str, query: &st
     } else {
         format!("CHARSET UTF-8 TEXT \"{q}\"")
     };
+    find(s, folder, &criteria, 50).await
+}
+
+/// Filtri della lista (non letti, contrassegnati, con allegati, a me) cercati su tutta la cartella.
+pub async fn filter(s: &mut ImapSession, acc: &Account, folder: &str, filter: &str) -> Result<Vec<Envelope>> {
+    let criteria = match filter {
+        "unread" => "UNSEEN".to_string(),
+        "flagged" => "FLAGGED".to_string(),
+        "attachments" => "HEADER Content-Type \"multipart/mixed\"".to_string(),
+        "tome" => format!("TO \"{}\"", escape(&acc.email)),
+        _ => return Err(AppError::msg("Filtro sconosciuto")),
+    };
+    find(s, folder, &criteria, 100).await
+}
+
+fn escape(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+/// I `limit` messaggi più recenti della cartella che corrispondono ai criteri IMAP.
+async fn find(s: &mut ImapSession, folder: &str, criteria: &str, limit: usize) -> Result<Vec<Envelope>> {
+    s.examine(folder).await?;
     let mut uids: Vec<u32> = s.uid_search(criteria).await?.into_iter().collect();
     uids.sort_unstable_by(|a, b| b.cmp(a));
-    uids.truncate(50);
+    uids.truncate(limit);
     if uids.is_empty() {
         return Ok(vec![]);
     }
-    let set = uids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
-    let fetches: Vec<Fetch> = s.uid_fetch(set, LIST_ITEMS).await?.try_collect().await?;
+    let fetches: Vec<Fetch> = s.uid_fetch(uid_set(&uids), LIST_ITEMS).await?.try_collect().await?;
     let mut messages: Vec<Envelope> = fetches.iter().filter_map(envelope_from).collect();
     messages.sort_by_key(|m| std::cmp::Reverse(m.date));
     Ok(messages)
+}
+
+/// UID del messaggio con questo Message-ID nella cartella (il più recente, se ce n'è più d'uno).
+pub async fn find_uid(s: &mut ImapSession, folder: &str, message_id: &str) -> Result<Option<u32>> {
+    if message_id.is_empty() || message_id.contains(['"', '\\', '\r', '\n']) {
+        return Err(AppError::msg("Message-ID non valido"));
+    }
+    s.examine(folder).await?;
+    Ok(s.uid_search(format!("HEADER Message-ID \"{message_id}\"")).await?.into_iter().max())
 }
 
 pub struct Raw {
@@ -824,6 +875,44 @@ pub async fn move_to(s: &mut ImapSession, folder: &str, uids: &[u32], dest: &str
     Ok(())
 }
 
+/// Segna come letti tutti i messaggi della cartella.
+pub async fn mark_all_seen(s: &mut ImapSession, folder: &str) -> Result<()> {
+    if s.select(folder).await?.exists == 0 {
+        return Ok(());
+    }
+    let _: Vec<Fetch> = s.uid_store("1:*", "+FLAGS.SILENT (\\Seen)").await?.try_collect().await?;
+    Ok(())
+}
+
+/// Sposta in `dest` tutti i messaggi della cartella inviati da `sender`; restituisce i loro UID.
+pub async fn sweep(s: &mut ImapSession, folder: &str, sender: &str, dest: &str) -> Result<Vec<u32>> {
+    if sender.trim().is_empty() || sender.contains(['"', '\\', '\r', '\n']) {
+        return Err(AppError::msg("Mittente non valido"));
+    }
+    s.select(folder).await?;
+    let uids: Vec<u32> = s.uid_search(format!("FROM \"{sender}\"")).await?.into_iter().collect();
+    // A blocchi: righe di comando troppo lunghe vengono rifiutate da alcuni server
+    for chunk in uids.chunks(500) {
+        move_to(s, folder, chunk, dest).await?;
+    }
+    Ok(uids)
+}
+
+/// Cartella di primo livello con questo nome: la crea se manca e ne restituisce il percorso.
+// shortcut: si crea alla radice; i server che vogliono il prefisso "INBOX." (alcuni Dovecot) rifiutano, usare NAMESPACE se capita
+pub async fn ensure_folder(s: &mut ImapSession, name: &str) -> Result<String> {
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_')) {
+        return Err(AppError::msg("Nome cartella non valido"));
+    }
+    let top: Vec<_> = s.list(Some(""), Some("%")).await?.try_collect().await?;
+    if let Some(f) = top.iter().find(|f| f.name().eq_ignore_ascii_case(name)) {
+        return Ok(f.name().to_string());
+    }
+    s.create(name).await?;
+    let _ = s.subscribe(name).await;
+    Ok(name.to_string())
+}
+
 pub async fn delete_forever(s: &mut ImapSession, folder: &str, uids: &[u32]) -> Result<()> {
     s.select(folder).await?;
     expunge(s, &uid_set(uids)).await
@@ -880,6 +969,22 @@ mod tests {
         assert_eq!(msg.message_id(), Some("c@x"));
         let ids = super::parent_ids(&msg);
         assert!(ids.contains(&"a@x".to_string()) && ids.contains(&"b@x".to_string()));
+    }
+
+    #[test]
+    fn importance_and_bulk_from_headers() {
+        let parse = |raw: &'static str| {
+            let msg = mail_parser::MessageParser::default().parse(raw.as_bytes()).unwrap();
+            super::importance_and_bulk(&msg)
+        };
+        assert_eq!(parse("Subject: a\r\n\r\nx"), (false, false));
+        assert_eq!(parse("Importance: High\r\nSubject: a\r\n\r\nx"), (true, false));
+        assert_eq!(parse("X-Priority: 1 (Highest)\r\n\r\nx"), (true, false));
+        assert_eq!(parse("X-Priority: 3 (Normal)\r\n\r\nx"), (false, false));
+        assert_eq!(parse("List-Unsubscribe: <https://x.it/u>\r\n\r\nx"), (false, true));
+        assert_eq!(parse("Precedence: bulk\r\n\r\nx"), (false, true));
+        assert_eq!(parse("Auto-Submitted: no\r\n\r\nx"), (false, false));
+        assert_eq!(parse("Auto-Submitted: auto-generated\r\n\r\nx"), (false, true));
     }
 
     #[test]

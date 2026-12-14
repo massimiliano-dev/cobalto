@@ -48,6 +48,11 @@ pub struct Draft {
     pub attachments: Vec<OutgoingAttachment>,
     #[serde(default)]
     pub forward_of: Option<ForwardOf>,
+    /// "high" | "low"
+    #[serde(default)]
+    pub importance: Option<String>,
+    #[serde(default)]
+    pub read_receipt: bool,
 }
 
 fn parse_mailbox(s: &str) -> Result<Mailbox> {
@@ -61,7 +66,18 @@ fn parse_mailbox(s: &str) -> Result<Mailbox> {
 /// i destinatari dalle intestazioni; con SMTP invece i Ccn non devono comparire.
 pub fn build(acc: &Account, d: &Draft, keep_bcc: bool) -> Result<(Message, Vec<u8>)> {
     let from = Mailbox::new(Some(acc.name.clone()), acc.email.parse()?);
+    // Il nome si mette solo se ASCII: HeaderValue codificherebbe anche l'indirizzo
+    let receipt_to = if acc.name.is_ascii() { from.to_string() } else { format!("<{}>", acc.email) };
     let mut b = Message::builder().from(from).subject(&d.subject);
+    let header = |name: &'static str, value: &str| HeaderValue::new(HeaderName::new_from_ascii_str(name), value.to_string());
+    match d.importance.as_deref() {
+        Some("high") => b = b.raw_header(header("Importance", "high")).raw_header(header("X-Priority", "1 (Highest)")),
+        Some("low") => b = b.raw_header(header("Importance", "low")).raw_header(header("X-Priority", "5 (Lowest)")),
+        _ => {}
+    }
+    if d.read_receipt {
+        b = b.raw_header(header("Disposition-Notification-To", &receipt_to));
+    }
     for t in d.to.iter().filter(|s| !s.trim().is_empty()) {
         b = b.to(parse_mailbox(t)?);
     }
@@ -290,6 +306,23 @@ mod tests {
         let (_, smtp) = build(&acc, &draft, false).unwrap();
         assert!(String::from_utf8_lossy(&graph).contains("nascosto@esempio.it"));
         assert!(!String::from_utf8_lossy(&smtp).contains("nascosto@esempio.it"));
+    }
+
+    #[test]
+    fn importance_and_read_receipt_headers() {
+        let (acc, mut draft) = sample();
+        let (_, plain) = build(&acc, &draft, false).unwrap();
+        assert!(!String::from_utf8_lossy(&plain).contains("Importance"));
+        draft.importance = Some("high".into());
+        draft.read_receipt = true;
+        let (_, raw) = build(&acc, &draft, false).unwrap();
+        let raw = String::from_utf8_lossy(&raw);
+        assert!(raw.contains("Importance: high"));
+        assert!(raw.contains("X-Priority: 1 (Highest)"));
+        assert!(raw.contains("Disposition-Notification-To: Max <m@example.com>"));
+        draft.importance = Some("low".into());
+        let (_, raw) = build(&acc, &draft, false).unwrap();
+        assert!(String::from_utf8_lossy(&raw).contains("X-Priority: 5 (Lowest)"));
     }
 
     #[test]

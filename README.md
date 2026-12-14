@@ -19,6 +19,12 @@ Requisiti: Rust ≥ 1.88 e Node ≥ 20. Su Linux servono anche i [prerequisiti T
 - **Messaggi già scaricati**: dopo ogni aggiornamento della lista i messaggi completi (fino a 5 MB, gli ultimi 500 per cartella) si scaricano in anticipo, così aprirli non aspetta il server.
 - **Connessioni separate per account**: lista, lettura, ricerca, download e conteggio dei non letti non si aspettano a vicenda (su Microsoft 365 contare i non letti richiede secondi).
 - **Annulla**: archivia ed elimina sono immediati; per 4,5 secondi puoi annullare.
+- **Come Outlook**: barra in alto con la ricerca, barra dei comandi (Home e Visualizza), elenco raggruppato per data con le schede Evidenziata/Altra (newsletter e messaggi automatici in Altra; "Sposta sempre in…" per mittente).
+  - Selezione multipla (`⌘`-clic, `Maiusc`-clic, caselle, `⌘A`), clic destro con tutte le azioni, trascinamento dei messaggi sulle cartelle, "Segna tutti come letti" dal clic destro sulla cartella.
+  - Filtri (non letti, contrassegnati, a me, con file: su tutta la cartella) e ordinamento per data, mittente, oggetto, dimensione.
+  - Categorie colorate, aggiungi in alto, contrassegno con scadenza, posticipa (cartella "Posticipati", il messaggio torna da leggere all'ora scelta), Pulisci (tutta la posta del mittente nel cestino, anche quella futura), Blocca mittente (in Indesiderata).
+  - Annulla invio (10 secondi), Invia più tardi, priorità alta/bassa, conferma di lettura, stampa, salva come `.eml`.
+  - Categorie, "in alto", scadenze, regole sui mittenti, posticipi e invii programmati restano su questo computer (IMAP non li conserva); posticipi e invii programmati partono solo con Cobalto aperto, e se l'ora è passata ad app chiusa partono alla riapertura.
 - **Privacy**: immagini remote bloccate di default (pixel traccianti), con la possibilità di sbloccarle una volta o sempre per quel mittente. HTML ripulito con DOMPurify dentro un iframe senza script.
 - **Firma ricca**: grassetto, link, immagini (ridimensionate in automatico), incolla da Outlook o Gmail. All'invio le immagini diventano allegati inline `cid:`, così si vedono anche in Gmail e Outlook.
 - **Assistente AI** (nota a margine accanto all'email):

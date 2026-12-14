@@ -98,3 +98,50 @@ export function textToHtml(text: string): string {
     .map((p) => `<p>${p.replace(/\n/g, "<br>")}</p>`)
     .join("");
 }
+
+/** Gruppo di date della lista, come in Outlook. */
+export function dateGroup(ts: number): string {
+  const d = new Date(ts * 1000);
+  const now = new Date();
+  const diff = Math.round((startOfDay(now) - startOfDay(d)) / 86400000);
+  if (diff <= 0) return "Oggi";
+  if (diff === 1) return "Ieri";
+  const sinceMonday = (now.getDay() + 6) % 7;
+  if (diff <= sinceMonday) return "Questa settimana";
+  if (diff <= sinceMonday + 7) return "Settimana scorsa";
+  const months = (now.getFullYear() - d.getFullYear()) * 12 + now.getMonth() - d.getMonth();
+  if (months === 0) return "Questo mese";
+  if (months === 1) return "Mese scorso";
+  return "Meno recenti";
+}
+
+/** Fra `days` giorni alle `hour` (ms). */
+export function dayAt(days: number, hour: number): number {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  d.setHours(hour, 0, 0, 0);
+  return d.getTime();
+}
+
+/** Il prossimo giorno della settimana (0 = domenica … 6 = sabato) alle `hour`, mai oggi. */
+export function nextDay(dow: number, hour: number): number {
+  return dayAt((dow - new Date().getDay() + 7) % 7 || 7, hour);
+}
+
+const whenFmt = new Intl.DateTimeFormat("it-IT", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+
+/** "lun 15 dic, 08:00" */
+export function when(ms: number): string {
+  return whenFmt.format(new Date(ms)).replace(/\./g, "");
+}
+
+const dueFmt = new Intl.DateTimeFormat("it-IT", { weekday: "long", day: "numeric", month: "long" });
+
+/** Scadenza di un contrassegno: "oggi", "domani", "venerdì 19 dicembre", "scaduto". */
+export function dueLabel(ms: number): string {
+  const days = Math.round((startOfDay(new Date(ms)) - startOfDay(new Date())) / 86400000);
+  if (days < 0) return "scaduto";
+  if (days === 0) return "oggi";
+  if (days === 1) return "domani";
+  return dueFmt.format(new Date(ms));
+}

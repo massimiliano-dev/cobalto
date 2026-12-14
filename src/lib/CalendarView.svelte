@@ -305,7 +305,12 @@
 <style>
   .calendar {
     position: relative;
-    grid-column: 2 / -1;
+    grid-column: 3 / -1;
+    grid-row: 2 / -1;
+    margin: 0 8px 8px 0;
+    border-radius: var(--r-md);
+    box-shadow: inset 0 0 0 1px var(--rule);
+    overflow: hidden;
     display: flex;
     flex-direction: column;
     min-width: 0;
@@ -315,11 +320,8 @@
   }
 
   header {
-    padding: 40px 24px 10px;
+    padding: 16px 24px 10px;
     border-bottom: 1px solid var(--rule);
-  }
-  :global(.shell:not(.mac)) header {
-    padding-top: 16px;
   }
   .title-row {
     display: flex;

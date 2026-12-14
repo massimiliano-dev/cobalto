@@ -5,10 +5,10 @@
   import AiMargin from "./AiMargin.svelte";
   import ThreadStack from "./ThreadStack.svelte";
   import { isReplySubject } from "./quotes";
-  import { folderLabel } from "./folders";
-  import { displayName, fileSize, fullDate, initials, senderHue } from "./format";
+  import { displayName, dueLabel, fileSize, fullDate, initials, senderHue } from "./format";
   import { openUrl } from "@tauri-apps/plugin-opener";
-  import { fadeOut } from "./motion";
+  import { CATEGORIES } from "./local.svelte";
+  import { categoryItems, contextItems, flagItems, moveItems } from "./commands";
 
   const TRUST_KEY = "cobalto:trusted-senders";
 
@@ -23,7 +23,6 @@
   let m = $derived(mail.message);
   let allowOnce = $state(false);
   let blocked = $state(0);
-  let showMove = $state(false);
   let showDetails = $state(false);
   // Nelle risposte lo storico citato si nasconde; un clic lo riporta
   let showQuoted = $state(false);
@@ -31,14 +30,15 @@
 
   let allowRemote = $derived(allowOnce || (m ? trusted().includes(m.from.email.toLowerCase()) : false));
   let files = $derived(m?.attachments.filter((a) => !a.inline) ?? []);
-  let moveTargets = $derived(mail.currentFolders.filter((f) => f.path !== mail.folder && f.role !== "all"));
-  let junk = $derived(mail.folderByRole("junk"));
+  let env = $derived(m ? mail.visible.find((x) => x.uid === m.uid) : undefined);
+  let tag = $derived(env ? mail.tagOf(env) : undefined);
+  let many = $derived(mail.multi.length > 1);
+  let manyUnread = $derived(many && mail.selectionUids().some((u) => mail.visible.find((x) => x.uid === u && !x.seen)));
 
   $effect(() => {
     // Nuovo messaggio: si riparte con le immagini bloccate
     void mail.selectedUid;
     allowOnce = false;
-    showMove = false;
     showDetails = false;
     showQuoted = false;
     quoteTrimmed = false;
@@ -70,54 +70,33 @@
 </script>
 
 <main class="reader">
-  <div class="toolbar" data-tauri-drag-region>
-    {#if m}
-      <div class="group">
-        <button class="icon-btn" title="Chiudi" aria-label="Chiudi" onclick={() => mail.clearSelection()}><Icon name="x" /></button>
-        <button class="icon-btn" title="Precedente (K)" aria-label="Precedente" onclick={() => mail.move(-1)}><Icon name="left" /></button>
-        <button class="icon-btn" title="Successivo (J)" aria-label="Successivo" onclick={() => mail.move(1)}><Icon name="chevron" /></button>
-      </div>
-      <span class="fill" data-tauri-drag-region></span>
-      <div class="group">
-        <button class="icon-btn" title="Rispondi (R)" aria-label="Rispondi" onclick={() => mail.startCompose("reply", m)}><Icon name="reply" /></button>
-        <button class="icon-btn" title="Rispondi a tutti (A)" aria-label="Rispondi a tutti" onclick={() => mail.startCompose("replyAll", m)}><Icon name="replyAll" /></button>
-        <button class="icon-btn" title="Inoltra (F)" aria-label="Inoltra" onclick={() => mail.startCompose("forward", m)}><Icon name="forward" /></button>
-        <button class="icon-btn" title="Archivia (E)" aria-label="Archivia" onclick={() => mail.archive()}><Icon name="archive" /></button>
-        <button class="icon-btn" class:on={m.flagged} title="Contrassegna (S)" aria-label="Contrassegna" onclick={() => mail.toggleFlag()}>
-          {#key m.flagged}<span class="star"><Icon name="star" fill={m.flagged} /></span>{/key}
-        </button>
-        <button class="icon-btn unread-btn" title="Segna come da leggere (U)" aria-label="Segna come da leggere" onclick={() => mail.toggleSeen()}><Icon name="mail" /></button>
-        {#if junk && junk.path !== mail.folder}
-          <button class="icon-btn" title="Indesiderata" aria-label="Sposta in Indesiderata" onclick={() => mail.moveTo(junk.path)}><Icon name="junk" /></button>
-        {/if}
-        <button class="icon-btn" title="Elimina (#)" aria-label="Elimina" onclick={() => mail.trash()}><Icon name="trash" /></button>
-        <div class="pop-anchor">
-          <button class="icon-btn move-btn" title="Sposta in…" aria-label="Sposta in" onclick={() => (showMove = !showMove)}><Icon name="folder" /></button>
-          {#if showMove}
-            <div class="popover" role="menu" out:fadeOut>
-              {#each moveTargets as f (f.path)}
-                <button
-                  role="menuitem"
-                  style:padding-left="{10 + f.depth * 12}px"
-                  onclick={() => {
-                    showMove = false;
-                    mail.moveTo(f.path);
-                  }}>{folderLabel(f)}</button
-                >
-              {/each}
-            </div>
-          {/if}
-        </div>
-      </div>
-    {/if}
-  </div>
-
   <div class="scroll">
-    {#if m}
+    {#if many}
+      <div class="idle multi">
+        <p class="idle-title">{mail.multi.length} elementi selezionati</p>
+        <div class="multi-actions">
+          <button class="btn btn-line" onclick={() => mail.trash()}><Icon name="trash" size={15} /> Elimina</button>
+          <button class="btn btn-line" onclick={() => mail.archive()}><Icon name="archive" size={15} /> Archivia</button>
+          <button class="btn btn-line" onclick={(e) => mail.menuAt(e, moveItems())}><Icon name="folder" size={15} /> Sposta in</button>
+          <button class="btn btn-line" onclick={() => mail.toggleSeen()}>
+            <Icon name={manyUnread ? "mailOpen" : "mail"} size={15} />
+            {manyUnread ? "Segna come letti" : "Segna come da leggere"}
+          </button>
+          <button class="btn btn-line" onclick={(e) => mail.menuAt(e, categoryItems())}><Icon name="tag" size={15} /> Categorizza</button>
+          <button class="btn btn-line" onclick={(e) => mail.menuAt(e, flagItems())}><Icon name="flag" size={15} /> Contrassegna</button>
+        </div>
+        <button class="inline-link" onclick={() => mail.clearSelection()}>Annulla selezione</button>
+      </div>
+    {:else if m}
       {#key m.uid}
         <article class="sheet">
           <div class="main">
             <h2 class="subject">{m.subject || "(senza oggetto)"}</h2>
+            {#if tag?.cats?.length}
+              <div class="chips">
+                {#each tag.cats as c (c)}<span class="chip" style:--c={CATEGORIES[c].color}>{CATEGORIES[c].name}</span>{/each}
+              </div>
+            {/if}
 
             {#if mail.threaded}
               <ThreadStack current={m} />
@@ -136,8 +115,31 @@
                   <Icon name="down" size={12} />
                 </button>
               </div>
-              <time>{fullDate(m.date)}</time>
+              <div class="side">
+                <div class="msg-actions">
+                  <button class="icon-btn" title="Rispondi (R)" aria-label="Rispondi" onclick={() => mail.startCompose("reply", m)}><Icon name="reply" size={17} /></button>
+                  <button class="icon-btn" title="Rispondi a tutti (A)" aria-label="Rispondi a tutti" onclick={() => mail.startCompose("replyAll", m)}><Icon name="replyAll" size={17} /></button>
+                  <button class="icon-btn" title="Inoltra (F)" aria-label="Inoltra" onclick={() => mail.startCompose("forward", m)}><Icon name="forward" size={17} /></button>
+                  <button class="icon-btn" title="Altre azioni" aria-label="Altre azioni" aria-haspopup="menu" onclick={(e) => mail.menuAt(e, contextItems())}><Icon name="more" size={17} /></button>
+                </div>
+                <time>{fullDate(m.date)}</time>
+              </div>
             </div>
+
+            {#if env?.important || m.flagged || tag?.done}
+              <div class="notes">
+                {#if env?.important}<p class="note imp"><Icon name="bang" size={14} /> Inviato con priorità alta.</p>{/if}
+                {#if m.flagged}
+                  <p class="note flag">
+                    <Icon name="flag" size={14} fill />
+                    {tag?.due ? `Completa entro: ${dueLabel(tag.due)}.` : "Contrassegnato per completamento."}
+                    <button class="inline-link" onclick={() => mail.clearFlag(true)}>Segna come completato</button>
+                  </p>
+                {:else if tag?.done}
+                  <p class="note done"><Icon name="check" size={14} /> Completato.</p>
+                {/if}
+              </div>
+            {/if}
 
             {#if showDetails}
               <dl class="details">
@@ -255,60 +257,20 @@
 </main>
 
 <style>
+  /* Riquadro di lettura: un foglio bianco sul fondo grigio, come in Outlook */
   .reader {
+    grid-column: 4;
+    grid-row: 3;
     display: flex;
     flex-direction: column;
     min-width: 0;
     min-height: 0;
-    background: var(--paper);
-    container-type: inline-size;
-  }
-
-  .toolbar {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    height: 52px;
-    padding: 8px 14px 0;
-    flex: none;
-    border-bottom: 1px solid var(--rule-soft);
-  }
-  .fill {
-    flex: 1;
-    align-self: stretch;
-  }
-  .group {
-    display: flex;
-    gap: 2px;
-  }
-  .pop-anchor {
-    position: relative;
-  }
-  .popover {
-    position: absolute;
-    z-index: 20;
-    top: 38px;
-    right: 0;
-    min-width: 220px;
-    max-height: 360px;
-    overflow-y: auto;
-    padding: 5px;
+    margin: 0 8px 8px 0;
     border-radius: var(--r-md);
     background: var(--paper);
-    box-shadow: var(--shadow-sheet);
-    animation: settle 0.18s var(--ease-out);
-  }
-  .popover button {
-    display: block;
-    width: 100%;
-    padding: 7px 10px;
-    border-radius: var(--r-sm);
-    font-size: var(--t-sm);
-    text-align: left;
-  }
-  .popover button:hover {
-    background: var(--cobalt-mist);
-    color: var(--cobalt);
+    box-shadow: inset 0 0 0 1px var(--rule);
+    overflow: hidden;
+    container-type: inline-size;
   }
 
   .scroll {
@@ -334,21 +296,6 @@
   }
   .sheet > :global(.margin) {
     animation-delay: 120ms;
-  }
-  .icon-btn.on {
-    color: var(--f-starred);
-  }
-  .icon-btn.unread-btn {
-    color: var(--cobalt);
-  }
-  .icon-btn.move-btn {
-    color: var(--f-folder);
-  }
-  .icon-btn.on .star {
-    animation: stamp 0.32s var(--ease-ink);
-  }
-  .star {
-    display: inline-flex;
   }
   /* Finestra larga: l'AI vive a margine, come un appunto a fianco della lettera */
   @container (min-width: 860px) {
@@ -451,16 +398,78 @@
   .to-line:hover {
     color: var(--cobalt);
   }
-  .sender time {
+  .side {
     flex: none;
+    display: grid;
+    justify-items: end;
+    gap: 2px;
+    margin: -6px -8px 0 0;
+  }
+  .msg-actions {
+    display: flex;
+    gap: 2px;
+  }
+  .sender time {
+    padding-right: 8px;
     font-size: var(--t-xs);
     color: var(--ink-3);
-    padding-top: 3px;
   }
   @container (max-width: 640px) {
     .sender time {
       display: none;
     }
+  }
+
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: -6px 0 14px;
+  }
+  .chip {
+    height: 22px;
+    padding: 0 9px;
+    border-radius: 5px;
+    font-size: var(--t-xs);
+    font-weight: 650;
+    line-height: 22px;
+    color: color-mix(in oklch, var(--c) 70%, black);
+    background: color-mix(in oklch, var(--c) 16%, white);
+  }
+
+  .notes {
+    display: grid;
+    gap: 6px;
+    margin-top: 14px;
+  }
+  .note {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0;
+    padding: 7px 12px;
+    border-radius: var(--r-sm);
+    font-size: var(--t-sm);
+    color: var(--ink-2);
+    background: var(--paper-2);
+  }
+  .note.imp :global(svg) {
+    color: var(--f-trash);
+  }
+  .note.flag :global(svg) {
+    color: var(--f-starred);
+  }
+  .note.done :global(svg) {
+    color: var(--f-folder);
+  }
+
+  .multi-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 10px 0 6px;
+    max-width: 520px;
   }
 
   .details {

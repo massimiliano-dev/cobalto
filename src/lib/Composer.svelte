@@ -8,6 +8,7 @@
   import RecipientInput from "./RecipientInput.svelte";
   import BodyEditor from "./BodyEditor.svelte";
   import { sheet } from "./motion";
+  import { sendLaterItems } from "./commands";
 
   const c = mail.compose!;
   // Gli account Microsoft condividono i file grandi via OneDrive, gli altri hanno il limite classico
@@ -281,11 +282,45 @@
   </div>
 
   <footer>
-    <button class="btn btn-primary send" disabled={c.sending || aiBusy} onclick={() => mail.send()}>
-      {#if c.sending}Invio…{:else}<Icon name="send" size={15} /> Invia{/if}
-    </button>
+    <div class="send-group">
+      <button class="btn btn-primary send" disabled={c.sending || aiBusy} onclick={() => mail.send()}>
+        {#if c.sending}Invio…{:else}<Icon name="send" size={15} /> Invia{/if}
+      </button>
+      <button
+        class="btn btn-primary send-more"
+        disabled={c.sending || aiBusy}
+        title="Invia più tardi"
+        aria-label="Invia più tardi"
+        aria-haspopup="menu"
+        onclick={(e) => mail.menuAt(e, sendLaterItems((at) => mail.send(at)))}><Icon name="down" size={14} /></button
+      >
+    </div>
     <span class="hint"><kbd>⌘</kbd><kbd>↵</kbd></span>
     <span class="spacer"></span>
+    <button
+      class="icon-btn opt"
+      class:on={c.importance === "high"}
+      aria-pressed={c.importance === "high"}
+      title="Priorità alta"
+      aria-label="Priorità alta"
+      onclick={() => (c.importance = c.importance === "high" ? null : "high")}><Icon name="bang" /></button
+    >
+    <button
+      class="icon-btn opt"
+      class:on={c.importance === "low"}
+      aria-pressed={c.importance === "low"}
+      title="Priorità bassa"
+      aria-label="Priorità bassa"
+      onclick={() => (c.importance = c.importance === "low" ? null : "low")}><Icon name="arrowDown" /></button
+    >
+    <button
+      class="icon-btn opt"
+      class:on={c.readReceipt}
+      aria-pressed={c.readReceipt}
+      title="Richiedi conferma di lettura"
+      aria-label="Richiedi conferma di lettura"
+      onclick={() => (c.readReceipt = !c.readReceipt)}><Icon name="checkCircle" /></button
+    >
     <input bind:this={fileInput} type="file" multiple hidden onchange={(e) => addFiles((e.target as HTMLInputElement).files)} />
     <button class="icon-btn" title="Allega file" onclick={() => fileInput?.click()}><Icon name="clip" /></button>
     <button class="icon-btn" title="Scarta" onclick={discard}><Icon name="trash" /></button>
@@ -604,9 +639,24 @@
     padding: 10px 12px 12px 14px;
     background: var(--cobalt-mist);
   }
+  .send-group {
+    display: flex;
+  }
   .send {
     height: 36px;
-    padding: 0 18px;
+    padding: 0 16px 0 18px;
+    border-radius: var(--r-sm) 0 0 var(--r-sm);
+  }
+  .send-more {
+    height: 36px;
+    width: 30px;
+    padding: 0;
+    border-radius: 0 var(--r-sm) var(--r-sm) 0;
+    box-shadow: inset 1px 0 0 oklch(1 0 0 / 0.25);
+  }
+  .opt.on {
+    color: var(--cobalt);
+    background: var(--cobalt-wash);
   }
   .hint {
     display: inline-flex;

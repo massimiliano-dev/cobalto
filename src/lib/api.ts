@@ -37,6 +37,10 @@ export interface Envelope {
   messageId?: string;
   /** In-Reply-To + References */
   parents?: string[];
+  /** Priorità alta (Importance / X-Priority) */
+  important?: boolean;
+  /** Newsletter e messaggi automatici: finiscono in "Altra" */
+  bulk?: boolean;
 }
 
 export interface MessagePage {
@@ -134,6 +138,8 @@ export interface Draft {
   references?: string[];
   attachments: OutgoingAttachment[];
   forwardOf?: { folder: string; uid: number; accountId?: string } | null;
+  importance?: "high" | "low" | null;
+  readReceipt?: boolean;
 }
 
 export interface InboxCheck {
@@ -208,6 +214,19 @@ export const api = {
     invoke<string>("attachment_save", { accountId, folder, uid, index }),
   send: (accountId: string, draft: Draft, sentFolder: string | null) =>
     invoke<void>("mail_send", { accountId, draft, sentFolder }),
+  filter: (accountId: string, folder: string, filter: string) =>
+    invoke<Envelope[]>("messages_filter", { accountId, folder, filter }),
+  markAllRead: (accountId: string, folder: string) => invoke<void>("folder_mark_read", { accountId, folder }),
+  sweep: (accountId: string, folder: string, sender: string, dest: string) =>
+    invoke<number>("messages_sweep", { accountId, folder, sender, dest }),
+  ensureFolder: (accountId: string, name: string) => invoke<string>("folder_ensure", { accountId, name }),
+  findMessage: (accountId: string, folder: string, messageId: string) =>
+    invoke<number | null>("message_find", { accountId, folder, messageId }),
+  saveEml: (accountId: string, folder: string, uid: number, name: string) =>
+    invoke<string>("message_save_eml", { accountId, folder, uid, name }),
+  print: () => invoke<void>("print_page"),
+  localGet: <T>(name: string) => invoke<T | null>("local_get", { name }),
+  localSet: (name: string, value: unknown) => invoke<void>("local_set", { name, value }),
 
   settings: () => invoke<SettingsState>("settings_get"),
   saveSettings: (settings: Settings) => invoke<void>("settings_save", { settings }),
